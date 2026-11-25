@@ -6,15 +6,18 @@ The **AgentDeck Push Relay** is a standalone, lightweight daemon responsible for
 
 ---
 
-## 1. Directory Structure & Permissions
+## 1. Directory Structure & Permissions (H1.2)
 
-| Path | Purpose | Recommended Mode | Owner |
+Installed and kept consistent by `deploy/vps/provision.sh` and `install-release.sh` (see `docs/06-research/VPS_DEPLOYMENT.md`).
+
+| Path | Purpose | Mode | Owner |
 |---|---|---|---|
-| `/usr/local/bin/agentdeck-push-relay` | Executable entry point | `0755` | `root:root` |
-| `/etc/agentdeck/push-relay.json` | Configuration file | `0600` | `agentdeck:agentdeck` |
-| `/etc/agentdeck/secrets/AuthKey.p8` | Apple APNs Provider Key | `0400` | `agentdeck:agentdeck` |
-| `/var/lib/agentdeck/push-relay.db` | SQLite Database | `0600` | `agentdeck:agentdeck` |
-| `/run/agentdeck/push-relay.pid` | Single-instance lock file | `0644` | `agentdeck:agentdeck` |
+| `/usr/local/bin/agentdeck-push-relay` | symlink to `/opt/agentdeck/current/server/agentdeck-push-relay` | `0755` | `root:root` |
+| `/etc/agentdeck/push-relay.json` | configuration (companion secret) | `0600` | `agentdeck-relay` |
+| `/var/lib/agentdeck/relay/push-relay.db` | SQLite database (systemd `StateDirectory`) | dir `0700` | `agentdeck-relay` |
+| `/etc/agentdeck/secrets/AuthKey.p8` | Apple APNs provider key (future stage, not provisioned yet) | `0400` | `agentdeck-relay` |
+
+`agentdeck-relay` is a system user with no shell and no home. The relay listens only on `127.0.0.1:8443`; Caddy (user `caddy`) owns ports 80/443.
 
 ---
 
@@ -26,7 +29,7 @@ The **AgentDeck Push Relay** is a standalone, lightweight daemon responsible for
   "server": {
     "host": "127.0.0.1",
     "port": 8443,
-    "databasePath": "/var/lib/agentdeck/push-relay.db",
+    "databasePath": "/var/lib/agentdeck/relay/push-relay.db",
     "lockPath": "/run/agentdeck/push-relay.pid"
   },
   "apns": {
@@ -67,11 +70,11 @@ No endpoint creates credentials; an administrator on the relay host does:
 
 ```bash
 # 1. Generate a one-time code (expires in 10 minutes, shown once, never stored in plaintext)
-sudo -u agentdeck agentdeck-push-relay pairing create -c /etc/agentdeck/push-relay.json
+sudo -u agentdeck-relay agentdeck-push-relay pairing create -c /etc/agentdeck/push-relay.json
 # 2. Enter the code in AgentDeck (Notification settings -> Pair with code)
 # 3. Inspect / revoke
-sudo -u agentdeck agentdeck-push-relay installations list -c /etc/agentdeck/push-relay.json
-sudo -u agentdeck agentdeck-push-relay installations revoke <installationId> -c /etc/agentdeck/push-relay.json
+sudo -u agentdeck-relay agentdeck-push-relay installations list -c /etc/agentdeck/push-relay.json
+sudo -u agentdeck-relay agentdeck-push-relay installations revoke <installationId> -c /etc/agentdeck/push-relay.json
 ```
 
 The app stores the resulting installation token in the iOS Keychain; the relay stores only its SHA-256. Registering, updating and removing APNs tokens requires that token.
@@ -82,37 +85,4 @@ Upgrading an existing relay database: devices registered by the old unauthentica
 
 ## 3. Systemd Service Unit
 
-File: `/etc/systemd/system/agentdeck-push-relay.service`
-
-```ini
-[Unit]
-Description=AgentDeck Push Relay Daemon
-Documentation=https://github.com/vszni/AgentDeck
-After=network.target
-
-[Service]
-Type=simple
-User=agentdeck
-Group=agentdeck
-ExecStart=/usr/local/bin/agentdeck-push-relay run --config /etc/agentdeck/push-relay.json
-Restart=on-failure
-RestartSec=5s
-
-# Security Hardening
-NoNewPrivileges=true
-ProtectSystem=full
-ProtectHome=true
-PrivateTmp=true
-ProtectKernelModules=true
-ProtectKernelTunables=true
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-MemoryDenyWriteExecute=true
-
-# Resource Limits
-LimitNOFILE=4096
-MemoryMax=256M
-CPUQuota=20%
-
-[Install]
-WantedBy=multi-user.target
-```
+The unit lives in the repository: `server/agentdeck-push-relay.service` (installed to `/etc/systemd/system/` by `provision.sh`). It runs as `agentdeck-relay`, keeps its database in `StateDirectory=agentdeck/relay`, and uses `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`, `PrivateDevices=true`, `NoNewPrivileges=true`, `MemoryDenyWriteExecute=true` and related hardening. Validated under real systemd in the H1.2 lab (`tool/vps_systemd_lab_docker.ps1`).

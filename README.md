@@ -2,7 +2,7 @@
 
 AgentDeck is an iPhone-first control center for Linux servers, projects and remote coding agents. Agents run on the server (inside tmux); the mobile app connects over SSH, observes and reconnects. The product is independent of KAMMEL SSH.
 
-**Current status:** M0–M9 implemented at the code level; Codemagic configured (`CODEMAGIC_CONFIG_READY`). Real APNs, signed builds, TestFlight, physical iPhone validation, a real VPS deployment and App Store submission are all still **pending**. See `docs/02-roadmap/CURRENT_STAGE.md` and `docs/03-stages/RELEASE_READINESS_REVIEW.md`.
+**Current status:** M0–M9 implemented at the code level; Codemagic unsigned iOS build passing (2026-11-24, commit `bc13ec8`). VPS tooling for Companion + Push Relay + Caddy prepared and validated locally (H1.2). Real APNs, signed builds, TestFlight, physical iPhone validation, a real VPS deployment and App Store submission are all still **pending**. See `docs/02-roadmap/CURRENT_STAGE.md` and `docs/03-stages/RELEASE_READINESS_REVIEW.md`.
 
 Implemented: SSH with host key pinning and Keychain-backed credentials, terminal, tmux persistent sessions, SFTP file management, agent launch/observation (Codex, Claude Code, OpenCode, Antigravity, generic CLI), Git operations, server operations, project workspace, server Companion (Python) and Push Relay (Python).
 

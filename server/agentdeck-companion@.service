@@ -1,0 +1,51 @@
+[Unit]
+# Instance name = the Linux development user whose tmux sessions AgentDeck
+# drives over SSH, e.g. agentdeck-companion@alice.service.
+# One instance per host (v1): the config and journal paths below are shared.
+Description=AgentDeck Server Companion observing %i's tmux sessions
+Documentation=file:///opt/agentdeck/current/deploy/vps/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Why the development user (H1.2, ADR-020): tmux sockets are per UID
+# (/tmp/tmux-<uid>/default, directory mode 0700), so a different service user
+# cannot connect to them, and git refuses repositories owned by another user.
+User=%i
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/local/bin/agentdeck-companion run --config /etc/agentdeck/agentdeck-companion.json
+Restart=on-failure
+RestartSec=5s
+
+# Journal and lock directories are created by systemd, owned by %i, and are
+# the only writable paths: journalPath=/var/lib/agentdeck/companion/events.jsonl,
+# lockPath=/run/agentdeck/companion/companion.pid.
+StateDirectory=agentdeck/companion
+StateDirectoryMode=0750
+RuntimeDirectory=agentdeck/companion
+RuntimeDirectoryMode=0750
+
+# Security hardening
+NoNewPrivileges=true
+# Must stay off: the user's tmux socket lives in the real /tmp. A private /tmp
+# hides it (confirmed by tool/companion_tmux_users_lab.sh and the H1.2 lab).
+PrivateTmp=false
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+# Resource limits
+LimitNOFILE=4096
+MemoryMax=64M
+CPUQuota=10%
+
+[Install]
+WantedBy=multi-user.target

@@ -1,32 +1,35 @@
 # Handoff
 
-## Completed (2026-11-21, stage H1.1 + H1.1b)
+## Completed (2026-11-24, stage H1.2 — local)
 
-Push Relay hardening and its real integration into the app. Design, review findings and decisions: `docs/03-stages/H1_RELAY_PAIRING.md`, ADR-019.
+Recorded first: Codemagic `ios-unsigned-validation` passed on `h1-1-relay-pairing` @ `bc13ec8` (build `6b062327d17d55100e10014d`, Mac mini M2, 4 min 32 s, `Runner.app.zip` 38.58 MB), as reported by the owner.
 
-1. **Relay (`server/push_relay/`)**: `pairing.py`; `store.py` (pairing_codes, installations, schema_meta, atomic exchange and migration with rollback); `server.py` (bearer auth, fail-closed companion auth, 64 KiB limit, sanitized 500, real health, loopback-only production bind, body drain on early errors, field validation); `cli.py` (`pairing create`, `installations list|revoke`, production default).
-2. **Companion**: `relay.url` must be `https://` (loopback `http://` allowed).
-3. **Flutter**:
-   - Settings tab is real (`SettingsPage` -> `NotificationSettingsPage`), wired from `NavigationShell` with the bootstrap services.
-   - `RelayConfigRepository` + `FileRelayConfigRepository` (`agentdeck_push_relay_config.json`): relay origin only, empty initially.
-   - `RelayUrlPolicy`: origin-only (no path/query/userinfo), HTTPS except loopback. One relay per origin; Keychain reference `push_relay_installation_token@<origin>`.
-   - `PushRelayPairingService`: token only in the Keychain; only a 401 deletes the current relay's token.
-   - `InstallationIdentity`: 128-bit `Random.secure()`, injectable random, legacy ids kept.
-   - Production push service is `UnavailablePushNotificationService` (never registers a fake token).
-   - `crypto` is a direct dev dependency (used by `tool/sftp_lab.dart`).
-4. **Labs/tests**: `tool/push_lab.dart` (A through Q, production-mode relay with real pairing); Python 20 -> 82; Dart 174 -> 240; two-user tmux lab `tool/companion_tmux_users_lab.sh`.
-5. **Docs**: README, PUSH_DEPLOYMENT (Caddy, pairing ops), PUSH_RELAY_PROTOCOL, ARCHITECTURE, DECISIONS (ADR-019), H1_RELAY_PAIRING.
+1. **Companion unit fix (ADR-020)**: `server/agentdeck-companion@.service` runs as the dev user (`User=%i`) with `PrivateTmp=false`; `StateDirectory`/`RuntimeDirectory` replace pre-created dirs; sandbox otherwise unchanged. Legacy `server/agentdeck-companion.service` deleted (provision removes it from hosts too).
+2. **Relay unit**: `server/agentdeck-push-relay.service` (user `agentdeck-relay`, `StateDirectory=agentdeck/relay`).
+3. **VPS tooling** `deploy/vps/`: `build-release.sh`, `provision.sh` (idempotent), `install-release.sh` (automatic rollback; exit codes 0/1/2/3), `rollback.sh`, `healthcheck.sh`, `lib.sh`, `README.md`.
+4. **Lab**: `tool/vps_systemd_lab_docker.ps1` + `tool/vps_lab/lab_inside.sh` — 59/59 PASS under real systemd. It found and we fixed an exit-code bug in `install-release.sh` (EXIT trap under `set -e`).
+5. **Docs**: `docs/03-stages/H1_2_COMPANION_VPS.md`, `docs/06-research/VPS_DEPLOYMENT.md`, rewritten `COMPANION_DEPLOYMENT.md`, updated `PUSH_DEPLOYMENT.md`, ADR-020, this file, CURRENT_STAGE, CURRENT_CONTEXT, SESSION_LOG.
 
-## Validation Results (executed 2026-11-21)
+## H1.2 closure (2026-11-24)
 
-- dart format: PASS; flutter analyze: PASS (0 issues); flutter test: 240/240 PASS
-- Python: 82 tests PASS on Windows (1 POSIX-only skip) and on Linux (WSL)
-- push lab A through Q: PASS; git diff --check: PASS
-- Docker labs: NOT RUN (daemon not running). Real VPS, Caddy, APNs, iPhone: NOT RUN.
+- `restart_services` names each unit whose restart failed and returns non-zero; `install-release.sh` rolls back on a failed restart and verifies the restored version (exit 2); `rollback.sh` restores the release it came from if its target cannot restart (exit 2).
+- `provision.sh` refuses any `/etc/caddy/Caddyfile` without the AgentDeck marker unless `--replace-caddyfile` (checked before any host change; backup kept). A fresh Ubuntu host needs the flag once (package default Caddyfile).
+- ADR-020 corrected: the companion secret also authorizes `GET /v1/status`; the test-VPS dev user has no sudo and an exclusive group.
+- Lab re-run: **84 passed, 0 failed**. Mutation with the old unchecked restart: 74 passed, 10 failed (scenario M).
+
+## Validation Results (executed 2026-11-24)
+
+- systemd lab: 84 passed, 0 failed after the closure (first H1.2 run 59/59); container and image removed afterwards
+- shellcheck on deploy/vps: PASS; Python server tests: 82 PASS (Windows, 1 skip); git diff --check: PASS
+- Not re-run: flutter analyze/test, push lab, WSL Python (no app/product code changed)
+
+## Environment note
+
+Docker Desktop was started for the lab (it was stopped before). Starting it also auto-started three containers from another project (`news-api-dev`, `news-adminer`, `news-mysql-dev`); they were not touched.
 
 ## Pending / Next Step
 
-- Nothing is committed; the working tree holds all changes for review.
-- H1 part 2: Companion systemd user / `PrivateTmp` fix (confirmed by lab) with a systemd-level test; VPS provisioning scripts; validate `Caddyfile.example` with a real Caddy.
-- Decide silent notifications before touching `UIBackgroundModes`.
-- Native APNs (needs macOS/Apple), Codemagic runs, TestFlight. QR pairing needs a scanner dependency.
+- Nothing is committed; the working tree holds the H1.2 changes for review.
+- Real VPS deploy following `docs/06-research/VPS_DEPLOYMENT.md` (DNS, ACME, optional ufw, manual SSH hardening), then pair the iPhone against it.
+- Native APNs, signing, TestFlight: later stages. Silent-notification decision before `UIBackgroundModes`.
+- Known limits: companion secret readable by the dev user (ADR-020); `MemoryMax=64M` includes git/tmux children; Caddy 2.6.2 returns 502 (not 413) for oversized bodies.

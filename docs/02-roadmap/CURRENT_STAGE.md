@@ -1,27 +1,29 @@
 # Current stage
 
-Milestone: **H1.1 — Push Relay hardening: pairing, installation tokens, fail-closed config (incl. H1.1b app integration)**
-Status: **H1_1_COMPLETE_LOCALLY_VERIFIED**, 2026-11-21. Codemagic status unchanged: `CODEMAGIC_CONFIG_READY`; `REAL_APNS: PENDING_TESTFLIGHT_VALIDATION`.
+Milestone: **H1.2 — Companion under systemd and VPS preparation (local)**
+Status: **H1_2_COMPLETE_LOCALLY_VERIFIED** (closed after the bounded corrections), 2026-11-24. Previous: H1.1 `H1_1_COMPLETE_LOCALLY_VERIFIED`.
 
-Design, review findings, decisions and threat model: `docs/03-stages/H1_RELAY_PAIRING.md` (ADR-019).
+iOS gate result (reported by the owner): Codemagic `ios-unsigned-validation` **PASS** on `h1-1-relay-pairing`, commit `bc13ec8`, build `6b062327d17d55100e10014d`, Mac mini M2, 4 min 32 s, `Runner.app.zip` 38.58 MB. Signing, TestFlight and physical-device testing remain pending.
+
+Design and evidence: `docs/03-stages/H1_2_COMPANION_VPS.md` (ADR-020). Procedure: `docs/06-research/VPS_DEPLOYMENT.md`.
 
 Done:
-- Relay: one-time pairing code -> per-installation token (SHA-256 only in the relay), revocation CLI, fail-closed production mode, body limit, sanitized errors, real health, loopback bind, atomic exchange and migration with rollback.
-- App: Settings is real and opens Push Notification Settings with the bootstrap services; the relay URL is persistent and configurable (empty initially, origin-only, HTTPS except loopback); the token lives only in the Keychain, keyed by relay origin; `InstallationIdentity` is 128-bit `Random.secure()`; production push service is `UnavailablePushNotificationService` (no fake tokens); `crypto` declared as a direct dev dependency.
-- Companion/tmux: confirmed by a two-user lab; systemd unit intentionally unchanged.
+- Companion unit is now `server/agentdeck-companion@.service`: `User=%i` (the dev user), `PrivateTmp=false`, state via `StateDirectory`/`RuntimeDirectory`; rest of the sandbox unchanged. Old `server/agentdeck-companion.service` removed.
+- New `server/agentdeck-push-relay.service` (user `agentdeck-relay`, loopback only).
+- `deploy/vps/`: build-release, idempotent provision, install with automatic rollback, manual rollback, health check.
+- Disposable systemd lab `tool/vps_systemd_lab_docker.ps1` + `tool/vps_lab/lab_inside.sh`.
+- Docs: COMPANION_DEPLOYMENT rewritten (old one described an install that could not work), PUSH_DEPLOYMENT paths/unit updated, new VPS_DEPLOYMENT, ADR-020.
 
-Executed validation (Windows, 2026-11-21):
-- `dart format --output=none --set-exit-if-changed lib test tool`: PASS
-- `flutter analyze`: PASS, 0 issues
-- `flutter test`: PASS, 240/240
-- Python `unittest` (server/tests): PASS, 82 tests on Windows (1 POSIX-only skip) and 82/82 on Linux (WSL Ubuntu)
-- `dart run tool/push_lab.dart`: PASS, scenarios A through Q
-- `git diff --check`: PASS
-- Final strict-loopback fix: format, analyze, flutter test (240/240) and diff check re-run after it; Python tests, WSL and push lab were not re-run (no Python change; last run 82 tests, push lab A-Q).
-- Docker labs: NOT RUN (Docker daemon not running). Real VPS, Caddy, APNs, iPhone: NOT RUN.
+Closure corrections: failed `systemctl restart` after switching triggers the rollback with the restored version verified (also in `rollback.sh`); provisioning refuses a Caddyfile it did not write unless `--replace-caddyfile`; ADR-020 corrected (the companion secret also authorizes `GET /v1/status`; dev user without sudo and with an exclusive group).
 
-Not done: native APNs and entitlements; QR pairing; Companion systemd user/`PrivateTmp` fix; VPS provisioning; Caddy validation; silent-notification decision (`UIBackgroundModes`); Codemagic run, signing, TestFlight, physical iPhone. The Settings/pairing flow has not been exercised on a device.
+Executed validation (2026-11-24):
+- H1.2 systemd lab after closure (Ubuntu 24.04, systemd 255 as PID 1, Caddy 2.6.2): **84 passed, 0 failed**; container and image removed. (First H1.2 run: 59/59.)
+- Mutation check: with the old unchecked restart in `install-release.sh`, the same lab fails scenario M (74 passed, 10 failed).
+- shellcheck (`-S warning`) on `deploy/vps/*.sh`: PASS (inside the lab).
+- Python server tests: 82 PASS on Windows (1 POSIX-only skip).
+- `git diff --check`: PASS.
+- Not re-run (no Dart or Python product code changed): flutter analyze/test, push lab, WSL Python.
 
-Previous stage summary: Codemagic CI/CD scaffolding (`CODEMAGIC_CONFIG_READY`, 2026-10-27) — see `docs/03-stages/RELEASE_READINESS_REVIEW.md` and `docs/06-research/CODEMAGIC_SETUP.md`.
+Not validated: real VPS, public DNS/ACME, ufw, SSH hardening (manual by design), backups, native APNs, signing, TestFlight. Caddy 2.6.2 answers 502 instead of 413 for bodies over the edge limit (still rejected).
 
-Next: H1 part 2 (Companion service user/tmux fix verified with a systemd-level test, VPS provisioning scripts), before any native APNs work.
+Next (not started): deploy to a real VPS following VPS_DEPLOYMENT.md, then native APNs / signing / TestFlight in later stages.

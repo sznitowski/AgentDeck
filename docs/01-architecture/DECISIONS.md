@@ -255,3 +255,22 @@ Decision:
 Consequences: first registration is no longer open; existing unauthenticated registrations are disabled by migration; a relay without `companionSecrets` no longer starts. Pairing requires typing the code (QR needs a new dependency and is deferred).
 
 Alternatives considered: shared static secret entered in the app (rejected: permanent secret, no per-device revocation); open first-registration trust-on-first-use (rejected by requirement); mTLS (rejected for a first personal version: heavier certificate lifecycle).
+
+## ADR-020 — Companion runs as the development user; reproducible VPS tooling
+
+Date: 2026-11-24. Status: accepted (stage H1.2).
+
+Context: the M8.5 unit ran the Companion as a dedicated `agentdeck` user with `PrivateTmp=true`. tmux sockets are per UID (`/tmp/tmux-<uid>/default`, `0700`) and git rejects repositories owned by another user, so the Companion could not observe the sessions AgentDeck creates over SSH. Confirmed by `tool/companion_tmux_users_lab.sh` and under real systemd in the H1.2 lab.
+
+Decision:
+1. Template unit `agentdeck-companion@<dev user>.service` with `User=%i` and `PrivateTmp=false`; writable state only through `StateDirectory`/`RuntimeDirectory`; the rest of the sandbox unchanged (`ProtectSystem=strict`, `ProtectHome=read-only`, `NoNewPrivileges`, ...). One instance per host in v1.
+2. The Push Relay keeps its own system user (`agentdeck-relay`), loopback-only bind, Caddy for TLS.
+3. Installation is scripted (`deploy/vps/`): idempotent provisioning, immutable releases under `/opt/agentdeck/releases`, atomic `current` switch, health check with automatic rollback. systemd + plain scripts were chosen over Docker Compose (tmux sockets and repositories live on the host) and over Ansible (single host, fewer moving parts).
+
+Consequences: The companion secret is readable by the dev user, i.e. by the agents (same trust boundary). It authorizes two relay endpoints: `POST /v1/companion-events` (a compromised agent could push fake notifications to every paired device) and `GET /v1/status` (relay version, uptime and aggregate counters: total and active devices, processed events, delivery-log entries; no device tokens, installation tokens or event contents). It cannot pair devices, register tokens or read the database. For the test VPS the dev user must have **no sudo** and an **exclusive primary group** (no other members, not in `sudo`, `adm`, `docker`, `lxd` or `wheel`): the companion config is `root:<dev group> 0640`, so every member of that group can read the secret, and sudo or docker would make the dev user (and its agents) root-equivalent. Restarting the Companion never kills tmux sessions. The app's SSH calls keep working without `--config` because the config stays at `/etc/agentdeck/agentdeck-companion.json`.
+
+4. Provisioning owns `/etc/caddy/Caddyfile` only if it wrote it (marker line); an unmanaged Caddyfile, including the distro package default, is refused unless `--replace-caddyfile` is given (backup kept). `restart_services` reports each unit's restart failure and every caller checks it; a failed restart after switching triggers the rollback (H1.2 closure).
+
+Correction (H1.2 closure, 2026-11-24): the first version of this ADR said a compromised agent "cannot read relay data"; the secret also authorizes `GET /v1/status` (aggregate counters only).
+
+Alternatives considered: shared tmux socket via `TMUX_TMPDIR`/group permissions (rejected: changes how every SSH session starts tmux and widens socket access); running as root (rejected); keeping `agentdeck` and adding it to the dev group (does not work: the socket directory is `0700`).

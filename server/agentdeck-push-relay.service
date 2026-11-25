@@ -1,0 +1,46 @@
+[Unit]
+# Listens on 127.0.0.1 only; Caddy terminates TLS in front of it (ADR-019).
+Description=AgentDeck Push Relay (loopback only, TLS terminated by Caddy)
+Documentation=file:///opt/agentdeck/current/deploy/vps/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=agentdeck-relay
+Group=agentdeck-relay
+Environment=PYTHONUNBUFFERED=1
+# The relay refuses to start (exit 2) without companion secrets, with a
+# non-loopback bind address, or with a config readable by group/others.
+ExecStart=/usr/local/bin/agentdeck-push-relay run --config /etc/agentdeck/push-relay.json
+Restart=on-failure
+RestartSec=5s
+
+# SQLite database: /var/lib/agentdeck/relay/push-relay.db (only writable path).
+StateDirectory=agentdeck/relay
+StateDirectoryMode=0700
+
+# Security hardening (the relay needs no access to user homes or /tmp)
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+
+# Resource limits
+LimitNOFILE=4096
+MemoryMax=256M
+CPUQuota=20%
+
+[Install]
+WantedBy=multi-user.target
