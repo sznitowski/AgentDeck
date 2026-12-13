@@ -89,7 +89,7 @@ fi
 
 # 3. Directories and tooling ----------------------------------------------------
 install -d -m 0755 -o root -g root "$CONFIG_DIR" "$AGENTDECK_ROOT" "$RELEASES_DIR" "$TOOLING_DIR"
-for f in lib.sh install-release.sh rollback.sh healthcheck.sh build-release.sh configure-apns.sh; do
+for f in lib.sh install-release.sh rollback.sh healthcheck.sh build-release.sh configure-apns.sh receive-signed-release.sh; do
   install -m 0755 -o root -g root "$SRC_ROOT/deploy/vps/$f" "$TOOLING_DIR/$f"
 done
 install -m 0644 -o root -g root "$SRC_ROOT/deploy/vps/README.md" "$TOOLING_DIR/README.md" 2>/dev/null || true

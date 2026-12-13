@@ -180,6 +180,12 @@ abstract interface class SshTmuxTransportHandle
   Future<TerminalSession> attachTmux(String name, int columns, int rows);
 }
 
+/// Fixed assistant request sent over stdin, without text in the SSH command.
+abstract interface class SshAssistantTransportHandle
+    extends SshTransportHandle {
+  Future<RemoteCommandResult> askAssistant(String payload);
+}
+
 abstract interface class SshSftpTransportHandle extends SshTmuxTransportHandle {
   Future<RemoteFileSystem> openSftp();
 }

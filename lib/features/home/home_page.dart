@@ -5,9 +5,20 @@ import '../notifications/application/notification_coordinator.dart';
 import '../notifications/presentation/notification_center_page.dart';
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, this.notifications});
+  const HomePage({
+    super.key,
+    this.notifications,
+    required this.openServers,
+    required this.openProjects,
+    required this.openAgents,
+    required this.openAssistant,
+  });
 
   final NotificationCoordinator? notifications;
+  final VoidCallback openServers;
+  final VoidCallback openProjects;
+  final VoidCallback openAgents;
+  final VoidCallback openAssistant;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -15,8 +26,7 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   int _unreadCount = 0;
-  int _actionableCount = 0;
-  String _latestActivityText = 'No alerts yet';
+  String _latestActivityText = 'Todavía no hay avisos';
 
   @override
   void initState() {
@@ -25,68 +35,135 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _refreshActivity() async {
-    if (widget.notifications == null) return;
-    final unread = await widget.notifications!.getUnreadCount();
-    final actionable = await widget.notifications!.getActionableCount();
-    final recent = await widget.notifications!.getRecentEvents(limit: 1);
-
-    if (mounted) {
-      setState(() {
-        _unreadCount = unread;
-        _actionableCount = actionable;
-        if (recent.isNotEmpty) {
-          _latestActivityText = recent.first.title;
-        } else {
-          _latestActivityText = 'No alerts yet';
-        }
-      });
-    }
+    final notifications = widget.notifications;
+    if (notifications == null) return;
+    final unread = await notifications.getUnreadCount();
+    final recent = await notifications.getRecentEvents(limit: 1);
+    if (!mounted) return;
+    setState(() {
+      _unreadCount = unread;
+      _latestActivityText =
+          recent.isEmpty ? 'Todavía no hay avisos' : recent.first.title;
+    });
   }
 
-  void _openNotificationCenter() {
-    Navigator.of(context)
-        .push(
-          MaterialPageRoute(
-            builder: (_) => NotificationCenterPage(
-              coordinator: widget.notifications,
-            ),
-          ),
-        )
-        .then((_) => _refreshActivity());
+  Future<void> _openActivity() async {
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => NotificationCenterPage(coordinator: widget.notifications),
+    ));
+    if (mounted) await _refreshActivity();
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return PageFrame(
       title: 'AgentDeck',
-      subtitle: 'Your remote workspace, one project at a time',
-      child: Column(children: [
-        const SummaryCard(
-            title: 'Servers',
-            value: 'No servers yet',
-            icon: Icons.dns_outlined),
-        const SummaryCard(
-            title: 'Projects',
-            value: 'No projects yet',
-            icon: Icons.folder_outlined),
-        const SummaryCard(
-            title: 'Agents',
-            value: 'No active agents',
-            icon: Icons.smart_toy_outlined),
-        InkWell(
-          onTap: _openNotificationCenter,
-          borderRadius: BorderRadius.circular(12),
-          child: SummaryCard(
-            title: _unreadCount > 0
-                ? 'Recent activity ($_unreadCount unread)'
-                : 'Recent activity',
-            value: _latestActivityText,
-            icon: _actionableCount > 0
-                ? Icons.warning_amber_rounded
-                : Icons.notifications_outlined,
+      subtitle:
+          'Conectate a tus servidores y seguí tus agentes desde el iPhone.',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: const Color(0xFF19354B),
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: const Color(0xFF38556D)),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.hub_outlined, color: Color(0xFF9EDFD3)),
+                  const SizedBox(height: 12),
+                  Text('Tu espacio de trabajo',
+                      style: theme.textTheme.titleLarge),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Elegí un servidor para abrir una terminal, revisar un repositorio o conectarte a un agente.',
+                  ),
+                  const SizedBox(height: 16),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton(
+                        onPressed: widget.openServers,
+                        child: const Text('Servidores'),
+                      ),
+                      OutlinedButton(
+                        onPressed: widget.openAssistant,
+                        child: const Text('Asistente IA'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
           ),
-        ),
-      ]),
+          const SizedBox(height: 26),
+          Text('Avisos y actividad', style: theme.textTheme.titleLarge),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.notifications_outlined),
+            title: Text(_latestActivityText),
+            subtitle: Text(
+              _unreadCount == 0 ? 'Ver historial' : '$_unreadCount sin leer',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _openActivity,
+          ),
+          const Divider(),
+          const SizedBox(height: 16),
+          Text('Primeros pasos', style: theme.textTheme.titleLarge),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            leading: const Icon(Icons.dns_outlined),
+            title: const Text('1. Conectá un servidor'),
+            children: [
+              const Text(
+                'En Servers, tocá +. Cargá la IP o el dominio del servidor, '
+                'el puerto SSH (normalmente 22) y tu usuario Linux. Elegí '
+                'la autenticación que ya usás y verificá la huella al conectar.',
+              ),
+              TextButton(
+                  onPressed: widget.openServers,
+                  child: const Text('Ir a Servers')),
+            ],
+          ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            leading: const Icon(Icons.folder_outlined),
+            title: const Text('2. Agregá un repositorio'),
+            children: [
+              const Text(
+                'En Projects, tocá +, elegí el servidor y cargá la ruta '
+                'absoluta del repositorio clonado en Linux. Ejemplo: '
+                '/home/tuusuario/repos/mi-proyecto.',
+              ),
+              TextButton(
+                  onPressed: widget.openProjects,
+                  child: const Text('Ir a Projects')),
+            ],
+          ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            leading: const Icon(Icons.code),
+            title: const Text('3. Trabajá con un agente'),
+            children: [
+              const Text(
+                'Abrí el proyecto y elegí un agente instalado en ese servidor, '
+                'como Codex o Claude Code. Abrí su terminal para conversar y '
+                'revisar las acciones que te pida aprobar.',
+              ),
+              TextButton(
+                  onPressed: widget.openAgents,
+                  child: const Text('Ir a Agents')),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

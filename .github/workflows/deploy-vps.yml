@@ -1,0 +1,51 @@
+name: Deploy AgentDeck VPS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    environment: agentdeck-production
+    concurrency:
+      group: agentdeck-production
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate and package
+        run: |
+          python3 -B -m unittest discover -s server/tests
+          bash deploy/vps/build-release.sh --out "$RUNNER_TEMP/agentdeck"
+      - name: Sign and deploy
+        env:
+          DEPLOY_HOST: ${{ vars.VPS_HOST }}
+          DEPLOY_USER: ${{ vars.VPS_DEPLOY_USER }}
+          SSH_HOST_KEY: ${{ secrets.VPS_KNOWN_HOSTS }}
+          SSH_PRIVATE_KEY: ${{ secrets.VPS_DEPLOY_SSH_KEY }}
+          RELEASE_SIGNING_KEY: ${{ secrets.VPS_RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]+$ ]]
+          [[ "$DEPLOY_USER" =~ ^[a-z_][a-z_0-9-]*$ ]]
+          umask 077
+          staging=$(mktemp -d)
+          trap 'rm -rf -- "$staging"' EXIT
+          printf '%s\n' "$SSH_HOST_KEY" > "$staging/known_hosts"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$staging/ssh_key"
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$staging/signing_key"
+          releases=("$RUNNER_TEMP"/agentdeck/agentdeck-server-*.tar.gz)
+          [ "${#releases[@]}" -eq 1 ] && [ -f "${releases[0]}" ]
+          openssl dgst -sha256 -sign "$staging/signing_key" \
+            -out "$staging/signature" "${releases[0]}"
+          [ "$(stat -c %s "$staging/signature")" -eq 256 ]
+          cat "$staging/signature" "${releases[0]}" |
+            ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes \
+                -o UserKnownHostsFile="$staging/known_hosts" -o ConnectTimeout=10 \
+                -i "$staging/ssh_key" -- "$DEPLOY_USER@$DEPLOY_HOST"

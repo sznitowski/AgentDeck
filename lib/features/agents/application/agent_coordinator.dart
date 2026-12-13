@@ -1,6 +1,7 @@
 import '../../../core/domain/agents.dart';
 import '../../../core/domain/profiles.dart';
 import '../../connections/application/ssh_connection_service.dart';
+import '../../connections/domain/ssh_models.dart';
 import '../../tmux/application/tmux_service.dart';
 import '../../tmux/domain/tmux_models.dart';
 import '../domain/agent_models.dart';
@@ -50,7 +51,13 @@ class AgentCoordinator {
         clock: _clock,
       );
 
-  Future<List<AgentDefinition>> discoverAgents(String serverId) async {
+  /// Probes which providers are installed on [serverId]. The probes belong to
+  /// the SSH connection live when this starts (or [session], from
+  /// [SshConnectionService.session]): if that connection is replaced, even by
+  /// a reconnect to the same server, no further command is sent and this
+  /// throws [SshFailureKind.cancelled] instead of returning stale results.
+  Future<List<AgentDefinition>> discoverAgents(String serverId,
+      {Object? session}) async {
     if (connection.connectedProfileId != serverId) {
       // Return unverified definitions if not currently connected
       return registeredProviders
@@ -65,6 +72,16 @@ class AgentCoordinator {
           .toList();
     }
 
+    final owner = session ?? connection.session;
+    // Called right before each command, in the same synchronous step in which
+    // runRemoteCommand picks the live connection, so no probe ever goes out
+    // over a connection other than [owner].
+    void ensureOwner() {
+      if (owner == null || !identical(connection.session, owner)) {
+        throw const SshFailure(SshFailureKind.cancelled);
+      }
+    }
+
     final definitions = <AgentDefinition>[];
     for (final provider in registeredProviders) {
       bool available = false;
@@ -72,23 +89,29 @@ class AgentCoordinator {
       String? foundExec;
 
       for (final bin in provider.binaryCandidates) {
+        ensureOwner();
+        final RemoteCommandResult res;
         try {
-          final res = await connection.runRemoteCommand(['command', '-v', bin]);
-          if (res.exitCode == 0 && res.stdout.trim().isNotEmpty) {
-            available = true;
-            foundExec = bin;
-            try {
-              final vRes =
-                  await connection.runRemoteCommand([bin, '--version']);
-              if (vRes.exitCode == 0) {
-                final out = vRes.stdout.trim();
-                final match = RegExp(r'(\d+\.\d+[\.\w\-]*)').firstMatch(out);
-                version = match?.group(1) ?? out;
-              }
-            } catch (_) {}
-            break;
+          res = await connection.runRemoteCommand(['command', '-v', bin]);
+        } catch (_) {
+          ensureOwner();
+          continue;
+        }
+        if (res.exitCode != 0 || res.stdout.trim().isEmpty) continue;
+        available = true;
+        foundExec = bin;
+        ensureOwner();
+        try {
+          final vRes = await connection.runRemoteCommand([bin, '--version']);
+          if (vRes.exitCode == 0) {
+            final out = vRes.stdout.trim();
+            final match = RegExp(r'(\d+\.\d+[\.\w\-]*)').firstMatch(out);
+            version = match?.group(1) ?? out;
           }
-        } catch (_) {}
+        } catch (_) {
+          ensureOwner();
+        }
+        break;
       }
 
       definitions.add(AgentDefinition(
@@ -102,6 +125,7 @@ class AgentCoordinator {
         installGuidance: provider.installGuidance,
       ));
     }
+    ensureOwner();
     return definitions;
   }
 

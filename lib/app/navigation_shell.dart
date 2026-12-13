@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../features/agents/agents_page.dart';
+import '../features/assistant/assistant_page.dart';
+import '../features/assistant/assistant_sessions.dart';
 import '../features/home/home_page.dart';
 import '../features/projects/projects_page.dart';
 import '../features/servers/servers_page.dart';
@@ -18,9 +20,27 @@ class NavigationShell extends StatefulWidget {
 class _NavigationShellState extends State<NavigationShell> {
   int selectedIndex = 0;
 
+  /// Assistant conversations per server profile, in memory for the app's life.
+  final _assistantSessions = AssistantSessions();
+
+  void _select(int index) => setState(() => selectedIndex = index);
+
+  void _openAssistant() {
+    Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => AssistantPage(
+        connection: widget.services?.connection,
+        sessions: _assistantSessions,
+      ),
+    ));
+  }
+
   List<Widget> get pages => [
         HomePage(
           notifications: widget.services?.notifications,
+          openServers: () => _select(1),
+          openProjects: () => _select(2),
+          openAgents: () => _select(3),
+          openAssistant: _openAssistant,
         ),
         ServersPage(
           profiles: widget.services?.profiles,
@@ -35,10 +55,12 @@ class _NavigationShellState extends State<NavigationShell> {
           connection: widget.services?.connection,
           agents: widget.services?.agents,
           notifications: widget.services?.notifications,
+          active: selectedIndex == 2,
         ),
         AgentsPage(
           coordinator: widget.services?.agents,
           serverProfiles: widget.services?.profiles,
+          active: selectedIndex == 3,
         ),
         SettingsPage(
           pushService: widget.services?.pushService,
@@ -58,7 +80,7 @@ class _NavigationShellState extends State<NavigationShell> {
           SafeArea(child: IndexedStack(index: selectedIndex, children: pages)),
       bottomNavigationBar: NavigationBar(
         selectedIndex: selectedIndex,
-        onDestinationSelected: (index) => setState(() => selectedIndex = index),
+        onDestinationSelected: _select,
         destinations: const [
           NavigationDestination(
               icon: Icon(Icons.space_dashboard_outlined),

@@ -104,7 +104,8 @@ String quotePosixArgument(String value) {
   return "'" + value.replaceAll("'", "'\"'\"'") + "'";
 }
 
-class _DartSshHandle implements SshSftpTransportHandle {
+class _DartSshHandle
+    implements SshSftpTransportHandle, SshAssistantTransportHandle {
   const _DartSshHandle(this.client);
   final SSHClient client;
 
@@ -132,7 +133,24 @@ class _DartSshHandle implements SshSftpTransportHandle {
 
   @override
   Future<RemoteCommandResult> run(List<String> arguments,
-      {Duration timeout = const Duration(seconds: 10)}) async {
+          {Duration timeout = const Duration(seconds: 10)}) =>
+      _run(arguments, timeout);
+
+  @override
+  Future<RemoteCommandResult> askAssistant(String payload) {
+    final bytes = utf8.encode('$payload\n');
+    if (payload.contains('\n') || bytes.length > 48000) {
+      throw const SshFailure(SshFailureKind.invalidProfile);
+    }
+    return _run(
+      const ['/usr/local/bin/agentdeck-ai', 'chat'],
+      const Duration(seconds: 45),
+      stdin: Uint8List.fromList(bytes),
+    );
+  }
+
+  Future<RemoteCommandResult> _run(List<String> arguments, Duration timeout,
+      {Uint8List? stdin}) async {
     if (arguments.isEmpty ||
         arguments.length > 16 ||
         arguments.any((part) => part.length > 4096)) {
@@ -158,6 +176,7 @@ class _DartSshHandle implements SshSftpTransportHandle {
           session.stdout.listen((data) => collect(data, out)).asFuture<void>();
       final errDone =
           session.stderr.listen((data) => collect(data, err)).asFuture<void>();
+      if (stdin != null) session.write(stdin);
       await Future.wait([session.done, outDone, errDone]).timeout(timeout);
       if (overflow) throw const SshFailure(SshFailureKind.protocol);
       return RemoteCommandResult(

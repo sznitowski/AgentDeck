@@ -1,11 +1,13 @@
 # Current stage
 
+**Private iPhone beta:** The owner confirmed AgentDeck opened on iPhone via TestFlight 0.1.0 (3) at `a52ce4d`. The signed Codemagic build passed the production push-profile check. Real APNs delivery is still a separate H2 acceptance check. The owner requested clearer setup, an OpenAI assistant and phone-driven releases. See [H3 mobile beta](../03-stages/H3_MOBILE_PRIVATE_BETA.md).
+
 Milestone: **H2 — Real APNs and TestFlight preparation**
-Status: **H2_IMPLEMENTED_LOCALLY_VERIFIED, reviewed 2026-12-13 — final acceptance (real alert on an iPhone) PENDING signing**.
+Status: **H2_IMPLEMENTED_LOCALLY_VERIFIED, reviewed 2026-12-13 — final acceptance (real alert on an iPhone) pending live APNs verification**.
 
 Review 2026-12-13: bundle ID is now `com.forjaloop.agentdeck` everywhere operational (Apple rejected `com.agentdeck.app`); two confirmed defects fixed (configure-apns restore of key+config; atomic event claim against duplicate pushes) and two workflow hardenings; systemd lab 112/112; details in `docs/03-stages/H2_APNS_TESTFLIGHT.md` § H2 review.
 
-iOS App ID: `com.forjaloop.agentdeck` registered in Apple Developer (owner screenshot). App Store Connect record and signing validation remain pending.
+iOS App ID: `com.forjaloop.agentdeck` registered in Apple Developer (owner screenshot). App Store Connect record, signing and installation are confirmed for 0.1.0 (3).
 
 Previous: H1.2 **deployed and validated** on `relay.forjaloop.com` at commit `0120dcc`; event `evt_srv_srv2253550_c5f27d09` verified in the Companion journal and the relay database (owner-reported). The live VPS was not modified in H2.
 

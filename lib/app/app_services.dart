@@ -91,18 +91,28 @@ class AgentDeckServices {
     PushNotificationService? pushNotificationService,
     PushRelayClient? pushRelay,
     RelayConfigRepository? relayConfigRepository,
+    ServerProfileRepository? serverProfileRepository,
+    ProjectProfileRepository? projectProfileRepository,
+    KnownHostRepository? knownHostRepository,
+    AgentInstanceRepository? agentInstanceRepository,
   }) async {
     final root = directory ?? await getApplicationSupportDirectory();
-    final profiles = FileServerProfileRepository(JsonFileStore(
-        File('${root.path}${Platform.pathSeparator}agentdeck_profiles.json')));
-    final projects = FileProjectProfileRepository(JsonFileStore(
-        File('${root.path}${Platform.pathSeparator}agentdeck_projects.json')));
-    final hosts = FileKnownHostRepository(JsonFileStore(File(
-        '${root.path}${Platform.pathSeparator}agentdeck_known_hosts.json')));
+    final profiles = serverProfileRepository ??
+        FileServerProfileRepository(JsonFileStore(File(
+            '${root.path}${Platform.pathSeparator}agentdeck_profiles.json')));
+    final projects = projectProfileRepository ??
+        FileProjectProfileRepository(JsonFileStore(File(
+            '${root.path}${Platform.pathSeparator}agentdeck_projects.json')));
+    final fileHosts = knownHostRepository == null
+        ? FileKnownHostRepository(JsonFileStore(File(
+            '${root.path}${Platform.pathSeparator}agentdeck_known_hosts.json')))
+        : null;
+    final KnownHostRepository hosts = knownHostRepository ?? fileHosts!;
     final tmuxReferences = FileTmuxSessionRepository(JsonFileStore(File(
         '${root.path}${Platform.pathSeparator}agentdeck_tmux_references.json')));
-    final instances = FileAgentInstanceRepository(JsonFileStore(File(
-        '${root.path}${Platform.pathSeparator}agentdeck_agent_instances.json')));
+    final instances = agentInstanceRepository ??
+        FileAgentInstanceRepository(JsonFileStore(File(
+            '${root.path}${Platform.pathSeparator}agentdeck_agent_instances.json')));
     final events = FileEventRepository(JsonFileStore(
         File('${root.path}${Platform.pathSeparator}agentdeck_events.json')));
     final companionCursors = FileCompanionCursorRepository(JsonFileStore(File(
@@ -126,7 +136,7 @@ class AgentDeckServices {
     // Fail closed on corrupt/unsupported local data. Never silently reset trust.
     await profiles.all();
     await projects.all();
-    await hosts.readCheck();
+    await fileHosts?.readCheck();
     await tmuxReferences.readCheck();
     await instances.readCheck();
     await events.readCheck();

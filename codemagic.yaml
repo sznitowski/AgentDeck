@@ -56,8 +56,8 @@ workflows:
   # WORKFLOW 2: iOS TestFlight (signed, push-enabled)
   # ----------------------------------------------------------------------------
   ios-testflight:
-    # Start it manually from the Codemagic UI (no triggering): every run uploads
-    # a build to App Store Connect. Apple credentials live only in the Codemagic
+    # Launch manually or create an ios-beta-* tag on the commit to test.
+    # Each run uploads to App Store Connect. Apple credentials live in the Codemagic
     # variable group `app_store_credentials` (never in this repository):
     #   APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_KEY_IDENTIFIER,
     #   APP_STORE_CONNECT_PRIVATE_KEY (App Store Connect API key, App Manager),
@@ -65,6 +65,12 @@ workflows:
     # The App ID must have the Push Notifications capability enabled, or the
     # profile check below stops the build. Steps: docs/03-stages/H2_APNS_TESTFLIGHT.md
     name: iOS TestFlight Signed Release
+    triggering:
+      events:
+        - tag
+      tag_patterns:
+        - pattern: 'ios-beta-*'
+          include: true
     max_build_duration: 60
     instance_type: mac_mini_m2
     environment:

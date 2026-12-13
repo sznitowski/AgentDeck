@@ -547,14 +547,19 @@ class _ServerEditorDialogState extends State<_ServerEditorDialog> {
                     decoration: const InputDecoration(labelText: 'Name')),
                 TextField(
                     controller: host,
-                    decoration: const InputDecoration(labelText: 'Hostname')),
+                    decoration: const InputDecoration(
+                        labelText: 'Hostname',
+                        helperText: 'IP o dominio de tu servidor Linux')),
                 TextField(
                     controller: user,
-                    decoration: const InputDecoration(labelText: 'Username')),
+                    decoration: const InputDecoration(
+                        labelText: 'Username',
+                        helperText: 'Usuario con el que te conectás por SSH')),
                 TextField(
                     controller: port,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'Port')),
+                    decoration: const InputDecoration(
+                        labelText: 'Port', hintText: '22')),
                 const SizedBox(height: 8),
                 DropdownButton<Environment>(
                     value: environment,

@@ -55,7 +55,8 @@ rm -rf "$staging/server/tests"
 find "$staging" \( -name '__pycache__' -o -name '*.pyc' -o -name '*.db' -o -name 'push-relay.json' -o -name 'companion.json' \) -prune -exec rm -rf {} +
 printf '%s\n' "$version" > "$staging/VERSION"
 # git stores these as 100644; the release must be runnable as extracted.
-chmod 0755 "$staging"/deploy/vps/*.sh "$staging/server/agentdeck-companion" "$staging/server/agentdeck-push-relay"
+chmod 0755 "$staging"/deploy/vps/*.sh "$staging/server/agentdeck-companion" \
+  "$staging/server/agentdeck-push-relay" "$staging/server/agentdeck-ai"
 
 mkdir -p "$out_dir"
 tarball="$out_dir/agentdeck-server-$version.tar.gz"

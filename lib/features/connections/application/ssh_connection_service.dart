@@ -31,6 +31,11 @@ class SshConnectionService {
   SshTransportHandle? _handle;
   int _generation = 0;
 
+  /// Opaque token for the live SSH connection, or null when not connected.
+  /// Every connect or reconnect yields a new token, even to the same profile,
+  /// so work started on one connection can tell when it has been replaced.
+  Object? get session => state == ConnectionState.connected ? _handle : null;
+
   void _setState(ConnectionState value) {
     state = value;
     if (!_states.isClosed) _states.add(value);
@@ -181,6 +186,21 @@ class SshConnectionService {
     final result = await handle.run(arguments, timeout: timeout);
     if (!identical(_handle, handle))
       throw const SshFailure(SshFailureKind.closed);
+    return result;
+  }
+
+  Future<RemoteCommandResult> runAssistant(
+      String profileId, String payload) async {
+    final handle = _handle;
+    if (state != ConnectionState.connected ||
+        connectedProfileId != profileId ||
+        handle is! SshAssistantTransportHandle) {
+      throw const SshFailure(SshFailureKind.closed);
+    }
+    final result = await handle.askAssistant(payload);
+    if (!identical(_handle, handle) || connectedProfileId != profileId) {
+      throw const SshFailure(SshFailureKind.closed);
+    }
     return result;
   }
 

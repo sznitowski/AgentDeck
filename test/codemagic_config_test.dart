@@ -43,7 +43,7 @@ void main() {
 
       // 5. ios-testflight: push-enabled signed build, credentials only from
       // the Codemagic variable group (never `auth: integration`, which made
-      // the whole file invalid before an integration existed), manual start.
+      // the whole file invalid before an integration existed), with explicit beta tags.
       final testflightChunk =
           content.substring(content.indexOf('ios-testflight:'));
       final activeLines = testflightChunk
@@ -55,8 +55,14 @@ void main() {
           reason:
               'publishing must use env-var credentials, not an integration');
       expect(activeLines.contains('integrations:'), isFalse);
-      expect(activeLines.contains('triggering:'), isFalse,
-          reason: 'TestFlight uploads must be started manually');
+      final trigger = testflightChunk.substring(
+        testflightChunk.indexOf('    triggering:'),
+        testflightChunk.indexOf('    max_build_duration:'),
+      );
+      expect(trigger, contains("- pattern: 'ios-beta-*'"));
+      expect(trigger, contains('- tag'));
+      expect(trigger, isNot(contains('- push')));
+      expect(trigger, isNot(contains('- pull_request')));
       expect(
           testflightChunk.contains(r'api_key: $APP_STORE_CONNECT_PRIVATE_KEY'),
           isTrue);

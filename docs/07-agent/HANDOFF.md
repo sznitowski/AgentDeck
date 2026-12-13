@@ -1,5 +1,15 @@
 # Handoff
 
+## Private mobile beta
+
+The owner opened the signed build 0.1.0 (3) on iPhone. The requested follow-up adds a setup guide, OpenAI over the current SSH connection, Codemagic beta tags and an opt-in production deployment workflow. See [H3 mobile beta](../03-stages/H3_MOBILE_PRIVATE_BETA.md) for account and server configuration. A real APNs notification still needs device verification.
+
+Tab refresh fix: Projects and Agents reload when their tab becomes visible (`active` flag from `NavigationShell`), Projects re-reads servers before «+», and Agents follows the SSH connection, reuses an in-flight discovery and drops results for a previous server. Discovery belongs to the SSH connection that started it (`SshConnectionService.session`): a reconnect to the same server probes again, and the old probe stops sending commands and is discarded. Regression: `test/tab_refresh_test.dart`. Pending: walk Servers → Projects → Agents on a real iPhone.
+
+Assistant errors: `agentdeck-ai` (version 2) returns allowlisted error codes and partial replies (`incomplete` + reason) without cutting text, makes one OpenAI request per send with no retry, and never prints the key, messages or provider error bodies. The app builds the request by bytes (`lib/features/assistant/assistant_protocol.dart`, limits shared with the script), omits the oldest exchanges when needed, warns before sending an oversized message and keeps the draft on failure. Not yet tried against the real OpenAI API or on an iPhone.
+
+Assistant conversations and drafts are kept in memory per server profile (`AssistantSessions`, owned by `NavigationShell`), so leaving to reconnect in Servers restores them; another profile gets its own conversation; nothing is resent until the user taps Send. Regression: `test/assistant_reconnect_test.dart`.
+
 ## Completed (2026-12-08, stage H2 — real APNs and TestFlight preparation)
 
 Recorded first: H1.2 deployed and validated on `relay.forjaloop.com` @ `0120dcc`; event `evt_srv_srv2253550_c5f27d09` seen in the Companion journal and the relay DB (owner-reported).

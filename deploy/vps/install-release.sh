@@ -39,6 +39,10 @@ chmod 0755 "$incoming/server/agentdeck-companion" "$incoming/server/agentdeck-pu
 python3 -m compileall -q "$incoming/server" >/dev/null || die "release has Python syntax errors"
 "$incoming/server/agentdeck-companion" version --json >/dev/null || die "companion entry point fails"
 "$incoming/server/agentdeck-push-relay" version >/dev/null || die "relay entry point fails"
+if [ -f "$incoming/server/agentdeck-ai" ]; then
+  chmod 0755 "$incoming/server/agentdeck-ai"
+  "$incoming/server/agentdeck-ai" version >/dev/null || die "AI entry point fails"
+fi
 
 release_dir="$RELEASES_DIR/$(date -u +%Y%m%dT%H%M%SZ)-$version"
 [ ! -e "$release_dir" ] || die "$release_dir already exists"
@@ -51,6 +55,9 @@ prev_version=""
 if [ -n "$prev" ]; then prev_version=$(head -n1 "$prev/VERSION" 2>/dev/null || true); fi
 ln -sfn "$CURRENT_LINK/server/agentdeck-companion" /usr/local/bin/agentdeck-companion
 ln -sfn "$CURRENT_LINK/server/agentdeck-push-relay" /usr/local/bin/agentdeck-push-relay
+if [ -f "$release_dir/server/agentdeck-ai" ]; then
+  ln -sfn "$CURRENT_LINK/server/agentdeck-ai" /usr/local/bin/agentdeck-ai
+fi
 switch_current "$release_dir"
 log "current -> $(basename "$release_dir")"
 

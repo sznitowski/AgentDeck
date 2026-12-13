@@ -26,6 +26,7 @@ class ProjectsPage extends StatefulWidget {
     this.agents,
     this.coordinator,
     this.notifications,
+    this.active = true,
   });
 
   final ProjectProfileRepository? projects;
@@ -34,6 +35,10 @@ class ProjectsPage extends StatefulWidget {
   final AgentCoordinator? agents;
   final ProjectWorkspaceCoordinator? coordinator;
   final NotificationCoordinator? notifications;
+
+  /// Whether this tab is the visible one. The navigation shell keeps every tab
+  /// mounted, so saved servers and projects are re-read when it becomes visible.
+  final bool active;
 
   @override
   State<ProjectsPage> createState() => _ProjectsPageState();
@@ -44,16 +49,27 @@ class _ProjectsPageState extends State<ProjectsPage> {
   List<ServerProfile> _serverList = [];
   ProjectProfile? _selected;
   bool _loading = false;
+  bool _loaded = false;
   String? _error;
+
+  /// Only the newest load may apply its results.
+  int _generation = 0;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    if (widget.active) _load();
+  }
+
+  @override
+  void didUpdateWidget(ProjectsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) _load();
   }
 
   Future<void> _load() async {
     if (widget.projects == null && widget.servers == null) return;
+    final generation = ++_generation;
     setState(() {
       _loading = true;
       _error = null;
@@ -67,7 +83,7 @@ class _ProjectsPageState extends State<ProjectsPage> {
           ? await widget.servers!.all()
           : <ServerProfile>[];
 
-      if (mounted) {
+      if (mounted && generation == _generation) {
         setState(() {
           _projectList = pList;
           _serverList = sList;
@@ -80,13 +96,15 @@ class _ProjectsPageState extends State<ProjectsPage> {
             _selected = pList.first;
           }
           _loading = false;
+          _loaded = true;
         });
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && generation == _generation) {
         setState(() {
           _error = e.toString();
           _loading = false;
+          _loaded = true;
         });
       }
     }
@@ -101,6 +119,16 @@ class _ProjectsPageState extends State<ProjectsPage> {
   }
 
   Future<void> _editProject([ProjectProfile? old]) async {
+    final servers = widget.servers;
+    if (_serverList.isEmpty && servers != null) {
+      // A server may have been added since the last load (another tab).
+      try {
+        final fresh = await servers.all();
+        if (!mounted) return;
+        if (fresh.isNotEmpty) setState(() => _serverList = fresh);
+      } catch (_) {}
+    }
+    if (!mounted) return;
     if (_serverList.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -197,11 +225,16 @@ class _ProjectsPageState extends State<ProjectsPage> {
           ),
         ],
       ),
-      body: _loading
+      body: _loading && !_loaded
           ? const Center(child: CircularProgressIndicator())
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                if (_loading)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 12),
+                    child: LinearProgressIndicator(),
+                  ),
                 if (_error != null)
                   Container(
                     margin: const EdgeInsets.only(bottom: 16),
@@ -569,7 +602,12 @@ class _ProjectEditorDialogState extends State<_ProjectEditorDialog> {
             const SizedBox(height: 12),
             TextField(
               controller: _workingDir,
-              decoration: const InputDecoration(labelText: 'Working Directory'),
+              decoration: const InputDecoration(
+                  labelText: 'Working Directory',
+                  hintText: '/home/usuario/repos/proyecto',
+                  helperText:
+                      'Ruta absoluta en el servidor. Usá pwd para verla.',
+                  helperMaxLines: 2),
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<Environment>(

@@ -1,4 +1,6 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
+
+import 'package:flutter/material.dart' hide ConnectionState;
 
 import '../../core/domain/agents.dart';
 import '../../core/domain/profiles.dart';
@@ -12,10 +14,15 @@ class AgentsPage extends StatefulWidget {
     super.key,
     this.coordinator,
     this.serverProfiles,
+    this.active = true,
   });
 
   final AgentCoordinator? coordinator;
   final ServerProfileRepository? serverProfiles;
+
+  /// Whether this tab is the visible one. The navigation shell keeps every tab
+  /// mounted, so data is refreshed when the tab becomes visible, not per build.
+  final bool active;
 
   @override
   State<AgentsPage> createState() => _AgentsPageState();
@@ -23,20 +30,90 @@ class AgentsPage extends StatefulWidget {
 
 class _AgentsPageState extends State<AgentsPage> {
   bool _loading = false;
+  bool _loaded = false;
   List<AgentInstance> _instances = [];
   List<AgentDefinition> _definitions = [];
   Map<String, ServerProfile> _servers = {};
   String? _error;
 
+  /// SSH connection ([SshConnectionService.session]) that [_definitions]
+  /// describe; null when none. A reconnect to the same server is a different
+  /// connection, so its providers are probed again.
+  Object? _discoveredSession;
+
+  /// In-flight discovery and the connection it runs on, shared so a second
+  /// load on that same connection waits for it instead of probing again.
+  Future<List<AgentDefinition>>? _discovery;
+  Object? _discoverySession;
+
+  /// Incremented on every load and connection change; a load whose generation
+  /// is no longer current drops its results.
+  int _generation = 0;
+  StreamSubscription<ConnectionState>? _states;
+
   @override
   void initState() {
     super.initState();
-    _load();
+    _states = widget.coordinator?.connection.states.listen(_onConnection);
+    if (widget.active) _load();
   }
 
-  Future<void> _load() async {
+  @override
+  void didUpdateWidget(AgentsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) _load();
+  }
+
+  @override
+  void dispose() {
+    _states?.cancel();
+    super.dispose();
+  }
+
+  Object? get _session => widget.coordinator?.connection.session;
+
+  void _onConnection(ConnectionState _) {
+    if (!mounted || identical(_session, _discoveredSession)) return;
+    // Another connection (or none), even to the same server: never keep
+    // showing providers probed over the previous one.
+    _generation++;
+    setState(() {
+      _definitions = [];
+      _discoveredSession = null;
+      _loading = false;
+    });
+    if (widget.active) _load();
+  }
+
+  Future<List<AgentDefinition>> _discover(AgentCoordinator coordinator,
+      String serverId, Object session, bool force) {
+    final pending = _discovery;
+    if (!force && pending != null && identical(_discoverySession, session)) {
+      return pending;
+    }
+    final discovery = coordinator.discoverAgents(serverId, session: session);
+    _discovery = discovery;
+    _discoverySession = session;
+    void clear() {
+      if (identical(_discovery, discovery)) {
+        _discovery = null;
+        _discoverySession = null;
+      }
+    }
+
+    discovery.then((_) => clear(), onError: (_) => clear());
+    return discovery;
+  }
+
+  Future<void> _refresh() => _load(rediscover: true);
+
+  Future<void> _load({bool rediscover = false}) async {
     final coordinator = widget.coordinator;
     if (coordinator == null) return;
+    final generation = ++_generation;
+    final session = _session;
+    final serverId =
+        session == null ? null : coordinator.connection.connectedProfileId;
 
     setState(() {
       _loading = true;
@@ -50,26 +127,34 @@ class _AgentsPageState extends State<AgentsPage> {
       final serverMap = {for (final s in allProfiles) s.id: s};
 
       final allInstances = await coordinator.instanceRepository.all();
-      final connectedServerId = coordinator.connection.connectedProfileId;
 
-      List<AgentDefinition> defs = [];
-      if (connectedServerId != null) {
-        defs = await coordinator.discoverAgents(connectedServerId);
+      var defs = <AgentDefinition>[];
+      if (session != null && serverId != null) {
+        defs = !rediscover && identical(session, _discoveredSession)
+            ? _definitions
+            : await _discover(coordinator, serverId, session, rediscover);
       }
 
-      if (mounted) {
-        setState(() {
-          _servers = serverMap;
-          _instances = allInstances;
-          _definitions = defs;
-          _loading = false;
-        });
+      // A newer load or a connection change superseded this one.
+      if (!mounted ||
+          generation != _generation ||
+          !identical(session, _session)) {
+        return;
       }
+      setState(() {
+        _servers = serverMap;
+        _instances = allInstances;
+        _definitions = defs;
+        _discoveredSession = session;
+        _loading = false;
+        _loaded = true;
+      });
     } catch (e) {
-      if (mounted) {
+      if (mounted && generation == _generation) {
         setState(() {
           _error = e.toString();
           _loading = false;
+          _loaded = true;
         });
       }
     }
@@ -124,17 +209,22 @@ class _AgentsPageState extends State<AgentsPage> {
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
-            onPressed: _loading ? null : _load,
+            onPressed: _loading ? null : _refresh,
           ),
         ],
       ),
-      body: _loading
+      body: _loading && !_loaded
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
-              onRefresh: _load,
+              onRefresh: _refresh,
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
+                  if (_loading)
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 12),
+                      child: LinearProgressIndicator(),
+                    ),
                   if (_error != null)
                     Container(
                       margin: const EdgeInsets.only(bottom: 16),

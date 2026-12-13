@@ -74,7 +74,7 @@ Future<void> settle(WidgetTester tester) async {
 void main() {
   testWidgets('all five destinations navigate to their pages', (tester) async {
     await tester.pumpWidget(const AgentDeckApp());
-    expect(find.text('No servers yet'), findsOneWidget);
+    expect(find.text('Tu espacio de trabajo'), findsOneWidget);
 
     for (final label in ['Servers', 'Projects', 'Agents', 'Settings']) {
       await tester.tap(find.widgetWithText(NavigationDestination, label));
@@ -84,6 +84,28 @@ void main() {
     // The M0 placeholder is gone.
     expect(find.text('M0 Bootstrap'), findsNothing);
     expect(find.text('Build stage'), findsNothing);
+  });
+
+  testWidgets('the iPhone dashboard reaches setup and the assistant',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(const AgentDeckApp());
+    await tester.tap(find.text('Asistente IA'));
+    await tester.pumpAndSettle();
+    expect(find.text('Asistente OpenAI'), findsOneWidget);
+    expect(find.textContaining('Primero conectá un servidor'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Servidores'));
+    await tester.pumpAndSettle();
+    expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        1);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('without services Settings shows push settings as unavailable',
