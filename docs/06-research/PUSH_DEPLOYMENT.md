@@ -37,7 +37,7 @@ Installed and kept consistent by `deploy/vps/provision.sh` and `install-release.
     "environment": "production",
     "teamId": "ABCDE12345",
     "keyId": "KEY9876543",
-    "bundleId": "com.agentdeck.app",
+    "bundleId": "com.forjaloop.agentdeck",
     "privateKeyPath": "/etc/agentdeck/secrets/AuthKey.p8"
   },
   "security": {
@@ -55,6 +55,25 @@ Fail-closed rules enforced at startup (the relay exits with code 2 otherwise):
 - `server.host` must be a loopback address. **TLS is terminated by Caddy**, not by the Python process.
 - On POSIX the config file must not be readable by group/others (`chmod 600`).
 - `security.mode: "development"` is for local labs only and is loopback-only.
+
+---
+
+## 2a. Real APNs (H2)
+
+With `apns.enabled: true` the relay delivers through Apple over HTTP/2 (`curl`) with an ES256 provider token (`openssl`). Enable it with `deploy/vps/configure-apns.sh` rather than by hand; it installs the key, writes this block, verifies and rolls back on failure:
+
+```json
+"apns": {
+  "enabled": true,
+  "teamId": "<10-char Team ID>",
+  "keyId": "<10-char APNs key ID>",
+  "bundleId": "com.forjaloop.agentdeck",
+  "environments": ["production"],
+  "privateKeyPath": "/etc/agentdeck/secrets/AuthKey.p8"
+}
+```
+
+`environments`: `production` for TestFlight/App Store builds; add `sandbox` only for development-signed builds. The relay refuses to start if the key, IDs, signing or curl HTTP/2 do not check out. Diagnostics: `sudo -u agentdeck-relay agentdeck-push-relay apns check -c /etc/agentdeck/push-relay.json` (offline) and `... apns send-test --installation-id <id>` (one real alert).
 
 ---
 

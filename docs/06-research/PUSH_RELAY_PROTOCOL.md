@@ -33,7 +33,7 @@ Registers a new device token or updates an existing token for an `installationId
   "installationId": "inst_9b8f2c3d-1a2b-4c5d-8e9f-0a1b2c3d4e5f",
   "deviceToken": "740f4707bebcf74f9b7c25d48e3358945f6aa01da5ddb387462c7eaf61bb78ad",
   "platform": "ios",
-  "bundleId": "com.agentdeck.app",
+  "bundleId": "com.forjaloop.agentdeck",
   "environment": "sandbox",
   "appVersion": "1.0.0",
   "privacyMode": "full",

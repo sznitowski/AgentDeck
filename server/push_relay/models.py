@@ -39,7 +39,7 @@ class DeviceRegistration:
     installation_id: str
     device_token: str
     platform: str = "ios"
-    bundle_id: str = "com.agentdeck.app"
+    bundle_id: str = "com.forjaloop.agentdeck"
     environment: str = "sandbox"  # "sandbox" or "production"
     app_version: str = "1.0.0"
     privacy_mode: str = "full"  # "full", "projectOnly", "generic"
@@ -68,7 +68,7 @@ class DeviceRegistration:
             installation_id=data.get("installationId", ""),
             device_token=data.get("deviceToken", ""),
             platform=data.get("platform", "ios"),
-            bundle_id=data.get("bundleId", "com.agentdeck.app"),
+            bundle_id=data.get("bundleId", "com.forjaloop.agentdeck"),
             environment=data.get("environment", "sandbox"),
             app_version=data.get("appVersion", "1.0.0"),
             privacy_mode=data.get("privacyMode", "full"),

@@ -6,9 +6,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:agentdeck/core/domain/events.dart';
 import 'package:agentdeck/core/domain/installation_identity.dart';
 import 'package:agentdeck/core/domain/remote_contracts.dart';
+import 'package:agentdeck/features/notifications/application/push_registration_service.dart';
 import 'package:agentdeck/features/notifications/application/push_relay_pairing_service.dart';
 import 'package:agentdeck/features/notifications/domain/notification_policy.dart';
 import 'package:agentdeck/features/notifications/domain/push_device_registration.dart';
+import 'package:agentdeck/features/notifications/domain/push_notification_service.dart';
 import 'package:agentdeck/features/notifications/domain/push_relay_client.dart';
 import 'package:agentdeck/features/notifications/domain/relay_config_repository.dart';
 import 'package:agentdeck/features/notifications/domain/relay_url_policy.dart';
@@ -52,6 +54,17 @@ class _MemoryRelayConfig implements RelayConfigRepository {
 
   @override
   Future<void> readCheck() async {}
+}
+
+class _MemoryRegistrations implements PushRegistrationRepository {
+  PushDeviceRegistration? saved;
+  @override
+  Future<PushDeviceRegistration?> getRegistration() async => saved;
+  @override
+  Future<void> saveRegistration(PushDeviceRegistration registration) async =>
+      saved = registration;
+  @override
+  Future<void> clear() async => saved = null;
 }
 
 class _FakePushRelayClient implements PushRelayClient {
@@ -106,6 +119,7 @@ void main() {
   late _MemoryCredentials credentials;
   late _MemoryRelayConfig relayConfig;
   late PushRelayPairingService pairing;
+  late _MemoryRegistrations registrations;
 
   setUp(() {
     relayClient = _FakePushRelayClient();
@@ -121,18 +135,28 @@ void main() {
   Widget page({
     FakePushNotificationService? pushService,
     ValueChanged<NotificationPolicy>? onPolicyChanged,
-  }) =>
-      MaterialApp(
-        theme: ThemeData.dark(),
-        home: NotificationSettingsPage(
-          pushService: pushService ?? FakePushNotificationService(),
-          relayClient: relayClient,
+  }) {
+    final push = pushService ?? FakePushNotificationService();
+    registrations = _MemoryRegistrations();
+    return MaterialApp(
+      theme: ThemeData.dark(),
+      home: NotificationSettingsPage(
+        pushService: push,
+        relayClient: relayClient,
+        pairing: pairing,
+        registration: PushRegistrationService(
+          push: push,
           pairing: pairing,
-          identityRepo: _FakeIdentityRepository(),
+          identity: _FakeIdentityRepository(),
           relayConfig: relayConfig,
-          onPolicyChanged: onPolicyChanged,
+          registrations: registrations,
         ),
-      );
+        identityRepo: _FakeIdentityRepository(),
+        relayConfig: relayConfig,
+        onPolicyChanged: onPolicyChanged,
+      ),
+    );
+  }
 
   void bigScreen(WidgetTester tester) {
     tester.view.physicalSize = const Size(1200, 2400);
@@ -351,6 +375,47 @@ void main() {
       // Switching back finds relay A still paired.
       await enterRelayUrl(tester, 'https://relay-a.example.com/');
       expect(find.text('PAIRED'), findsOneWidget);
+    });
+
+    testWidgets('pairing with permission already granted registers at once',
+        (tester) async {
+      bigScreen(tester);
+      relayConfig.url = 'https://relay.example.com';
+      final push = FakePushNotificationService(
+          initialStatus: PushAuthorizationStatus.authorized,
+          initialToken: 'cd' * 32);
+      await tester.pumpWidget(page(pushService: push));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Pair with code'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+          find.byKey(const Key('pairing-code-field')), 'ABCD-EFGH-IJKL-MNOP');
+      await tester.tap(find.text('Pair'));
+      await tester.pumpAndSettle();
+
+      expect(relayClient.lastBearer, 'adt_fake_token');
+      expect(relayClient.lastRegistered?.deviceToken, 'cd' * 32);
+      expect(relayClient.lastRegistered?.bundleId, 'com.forjaloop.agentdeck');
+      expect(registrations.saved?.deviceToken, 'cd' * 32);
+    });
+
+    testWidgets('changing the privacy mode re-registers with the relay',
+        (tester) async {
+      bigScreen(tester);
+      relayConfig.url = 'https://relay.example.com';
+      seedToken('https://relay.example.com', 'adt_seeded');
+      final push = FakePushNotificationService(
+          initialStatus: PushAuthorizationStatus.authorized,
+          initialToken: 'cd' * 32);
+      await tester.pumpWidget(page(pushService: push));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Generic Mode'));
+      await tester.pumpAndSettle();
+
+      expect(relayClient.lastRegistered?.privacyMode, 'generic');
+      expect(relayClient.lastBearer, 'adt_seeded');
     });
 
     testWidgets('changing privacy mode notifies policy callback',

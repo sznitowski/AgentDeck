@@ -47,6 +47,7 @@ class _NavigationShellState extends State<NavigationShell> {
           installationIdentity: widget.services?.installationIdentity,
           pushRegistrations: widget.services?.pushRegistrations,
           relayConfig: widget.services?.relayConfig,
+          pushRegistration: widget.services?.pushRegistration,
         ),
       ];
 

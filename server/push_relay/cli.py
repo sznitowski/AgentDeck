@@ -11,8 +11,8 @@ from .models import SCHEMA_VERSION, RELAY_VERSION
 from .pairing import DEFAULT_PAIRING_TTL_SECONDS
 from .store import RelayStore
 from .server import PushRelayService, RelayConfigError, validate_relay_security
-from .apns_provider import FakePushProvider, ApnsPushProvider
-from .jwt_helper import JwtTokenManager
+from .apns_provider import ApnsConfigError, ApnsPushProvider, FakePushProvider, PushProvider
+from .jwt_helper import ApnsAuthError, JwtTokenManager
 
 MIN_COMPANION_SECRET_LENGTH = 16
 
@@ -56,6 +56,44 @@ def is_production(config: Dict[str, Any]) -> bool:
     return mode == "production"
 
 
+def build_push_provider(config: Dict[str, Any]) -> PushProvider:
+    """Builds the push provider from config. With apns.enabled it fails closed:
+    every setting, the key file, ES256 signing and curl HTTP/2 are checked
+    before the relay starts (no network call)."""
+    apns_cfg = config.get("apns", {})
+    if not apns_cfg.get("enabled", False):
+        return FakePushProvider()
+    environments = apns_cfg.get("environments")
+    if environments is None:
+        legacy = apns_cfg.get("environment")
+        environments = [legacy] if legacy else ["production"]
+    if not isinstance(environments, list):
+        raise RelayConfigError("apns.environments must be a list")
+    key_path = apns_cfg.get("privateKeyPath") or ""
+    if not key_path or not os.path.isfile(key_path):
+        raise RelayConfigError("apns.privateKeyPath must point to the .p8 key file")
+    if os.name != "nt":
+        mode = stat.S_IMODE(os.stat(key_path).st_mode)
+        if mode & 0o077:
+            raise RelayConfigError(f"APNs key file is accessible by group/others (mode {mode:o}); chmod 400 it")
+    try:
+        jwt = JwtTokenManager(
+            team_id=str(apns_cfg.get("teamId", "")),
+            key_id=str(apns_cfg.get("keyId", "")),
+            private_key_path=key_path,
+        )
+        jwt.check_key()
+        provider = ApnsPushProvider(
+            jwt_manager=jwt,
+            bundle_id=str(apns_cfg.get("bundleId", "")),
+            environments=environments,
+        )
+        provider.check_runtime()
+    except (ApnsAuthError, ApnsConfigError) as e:
+        raise RelayConfigError(f"APNs: {e}") from None
+    return provider
+
+
 def cmd_version(args: argparse.Namespace) -> int:
     print_json({
         "schemaVersion": SCHEMA_VERSION,
@@ -90,26 +128,12 @@ def cmd_run(args: argparse.Namespace) -> int:
                 raise RelayConfigError(
                     f"companion secrets must be at least {MIN_COMPANION_SECRET_LENGTH} characters"
                 )
+        provider = build_push_provider(config)
     except RelayConfigError as e:
         sys.stderr.write(f"CONFIG ERROR: {e}\n")
         return 2
 
     store = RelayStore(db_path)
-    apns_cfg = config.get("apns", {})
-
-    if apns_cfg.get("enabled", False):
-        jwt_mgr = JwtTokenManager(
-            team_id=apns_cfg.get("teamId", ""),
-            key_id=apns_cfg.get("keyId", ""),
-            private_key_path=apns_cfg.get("privateKeyPath"),
-        )
-        provider = ApnsPushProvider(
-            jwt_manager=jwt_mgr,
-            bundle_id=apns_cfg.get("bundleId", "com.agentdeck.app"),
-            environment=apns_cfg.get("environment", "sandbox"),
-        )
-    else:
-        provider = FakePushProvider()
 
     service = PushRelayService(
         host=host,
@@ -179,6 +203,61 @@ def cmd_installations_revoke(args: argparse.Namespace) -> int:
     return 0 if revoked else 1
 
 
+def cmd_apns_check(args: argparse.Namespace) -> int:
+    """Validates the APNs configuration offline (key, JWT signing, curl HTTP/2)."""
+    try:
+        config = load_relay_config(args.config)
+        provider = build_push_provider(config)
+    except RelayConfigError as e:
+        print_json({"ok": False, "error": str(e)})
+        return 2
+    if not isinstance(provider, ApnsPushProvider):
+        print_json({"ok": False, "error": "apns.enabled is false"})
+        return 1
+    print_json({
+        "ok": True,
+        "bundleId": provider.bundle_id,
+        "environments": provider.environments,
+        "teamId": provider.jwt_manager.team_id,
+        "keyId": provider.jwt_manager.key_id,
+        "runtime": provider.check_runtime(),
+    })
+    return 0
+
+
+def cmd_apns_send_test(args: argparse.Namespace) -> int:
+    """Sends one real test alert to the device of an installation (manual validation)."""
+    try:
+        config = load_relay_config(args.config)
+        provider = build_push_provider(config)
+        store = _open_store(args, config)
+    except RelayConfigError as e:
+        print_json({"ok": False, "error": str(e)})
+        return 2
+    try:
+        if not isinstance(provider, ApnsPushProvider):
+            print_json({"ok": False, "error": "apns.enabled is false"})
+            return 1
+        device = store.get_active_device(args.installation_id)
+        if device is None:
+            print_json({"ok": False, "error": "no active device for this installation"})
+            return 1
+        payload = {"aps": {"alert": {"title": "AgentDeck", "body": args.message}, "sound": "default"},
+                   "agentdeck": {"schemaVersion": SCHEMA_VERSION, "type": "relayTest"}}
+        result = provider.send_push(device, payload, priority=10)
+        if result.is_unregistered:
+            store.deactivate_device_by_token(device.device_token)
+        store.log_delivery(event_id="relay-test", device_token=device.device_token,
+                           status="delivered" if result.success else "failed",
+                           apns_id=result.apns_id, error=result.reason)
+        print_json({"ok": result.success, "status": result.status_code, "apnsId": result.apns_id,
+                    "reason": result.reason, "environment": device.environment,
+                    "attempts": result.attempts, "deactivated": result.is_unregistered})
+        return 0 if result.success else 1
+    finally:
+        store.close()
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="agentdeck-push-relay",
@@ -215,6 +294,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_inst_revoke = inst_sub.add_parser("revoke", parents=[common_parser])
     p_inst_revoke.add_argument("installation_id", type=str)
     p_inst_revoke.set_defaults(func=cmd_installations_revoke)
+
+    p_apns = subparsers.add_parser("apns", help="APNs diagnostics")
+    apns_sub = p_apns.add_subparsers(dest="apns_command", required=True)
+    p_apns_check = apns_sub.add_parser("check", parents=[common_parser])
+    p_apns_check.set_defaults(func=cmd_apns_check)
+    p_apns_send = apns_sub.add_parser("send-test", parents=[common_parser])
+    p_apns_send.add_argument("--installation-id", required=True)
+    p_apns_send.add_argument("--message", default="Test notification from your AgentDeck relay.")
+    p_apns_send.set_defaults(func=cmd_apns_send_test)
 
     return parser
 

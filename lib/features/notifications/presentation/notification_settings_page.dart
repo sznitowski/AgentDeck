@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/domain/events.dart';
 import '../../../core/domain/installation_identity.dart';
 import '../domain/notification_policy.dart';
+import '../application/push_registration_service.dart';
 import '../application/push_relay_pairing_service.dart';
 import '../domain/push_device_registration.dart';
 import '../domain/push_notification_service.dart';
@@ -17,6 +18,7 @@ class NotificationSettingsPage extends StatefulWidget {
     required this.pushService,
     required this.relayClient,
     required this.pairing,
+    required this.registration,
     required this.relayConfig,
     required this.identityRepo,
     this.registrationRepo,
@@ -27,6 +29,9 @@ class NotificationSettingsPage extends StatefulWidget {
   final PushNotificationService pushService;
   final PushRelayClient relayClient;
   final PushRelayPairingService pairing;
+
+  /// Registers/renews the APNs token with the relay (shared with app launch).
+  final PushRegistrationService registration;
   final InstallationIdentityRepository identityRepo;
   final PushRegistrationRepository? registrationRepo;
   final NotificationPolicy? policy;
@@ -124,32 +129,10 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
     final status = await widget.pushService.requestAuthorization();
     final token = await widget.pushService.getDeviceToken();
 
-    if (status == PushAuthorizationStatus.authorized && token != null) {
-      final relayUrl = _relayUrl;
-      if (relayUrl == null) {
-        _pairingMessage = 'Set the relay URL first.';
-      } else {
-        final identity = await widget.identityRepo.getIdentity();
-        final registration = PushDeviceRegistration(
-          installationId: identity.id,
-          deviceToken: token,
-          privacyMode: _policy.globalPreferences.privacyMode.name,
-        );
-        final result = await widget.pairing
-            .registerDevice(registration, relayUrl: relayUrl);
-        if (result.isOk) {
-          _pairingMessage = null;
-          if (widget.registrationRepo != null) {
-            await widget.registrationRepo!.saveRegistration(registration);
-          }
-        } else if (result.status == RelayCallStatus.unauthorized) {
-          _paired = false;
-          _pairingMessage =
-              'Pair this device with the relay to receive alerts.';
-        } else {
-          _pairingMessage = _describe(result.status);
-        }
-      }
+    _status = status;
+    if (status == PushAuthorizationStatus.authorized ||
+        status == PushAuthorizationStatus.provisional) {
+      await _syncRegistration();
     }
 
     if (mounted) {
@@ -160,6 +143,40 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
       });
     }
   }
+
+  /// Registers the current APNs token with the paired relay and reports why
+  /// not when that is impossible.
+  Future<void> _syncRegistration({String? privacyMode}) async {
+    final result = await widget.registration.sync(
+        privacyMode: privacyMode ?? _policy.globalPreferences.privacyMode.name);
+    if (!mounted) return;
+    setState(() {
+      switch (result.status) {
+        case PushSyncStatus.registered:
+          _pairingMessage = null;
+        case PushSyncStatus.relayNotConfigured:
+          _pairingMessage = 'Set the relay URL first.';
+        case PushSyncStatus.notPaired:
+        case PushSyncStatus.unauthorized:
+          _paired = false;
+          _pairingMessage =
+              'Pair this device with the relay to receive alerts.';
+        case PushSyncStatus.notAuthorized:
+          _pairingMessage =
+              'Allow notifications for AgentDeck in iOS Settings.';
+        case PushSyncStatus.noToken:
+          _pairingMessage =
+              'iOS has not issued a push token yet. Check the network and try again.';
+        case PushSyncStatus.failed:
+          _pairingMessage =
+              _describe(result.relayStatus ?? RelayCallStatus.rejected);
+      }
+    });
+  }
+
+  bool get _canReceive =>
+      _status == PushAuthorizationStatus.authorized ||
+      _status == PushAuthorizationStatus.provisional;
 
   String _describe(RelayCallStatus status) {
     switch (status) {
@@ -219,6 +236,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
       _pairingMessage = _paired ? null : _describe(status);
       _loading = false;
     });
+    if (_paired && _canReceive) await _syncRegistration();
   }
 
   Future<void> _forgetPairing() async {
@@ -240,6 +258,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
       );
     });
     widget.onPolicyChanged?.call(_policy);
+    if (_paired && _canReceive) _syncRegistration(privacyMode: mode.name);
   }
 
   void _toggleType(EventType type, bool enabled) {

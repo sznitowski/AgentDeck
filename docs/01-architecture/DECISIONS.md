@@ -274,3 +274,18 @@ Consequences: The companion secret is readable by the dev user, i.e. by the agen
 Correction (H1.2 closure, 2026-11-24): the first version of this ADR said a compromised agent "cannot read relay data"; the secret also authorizes `GET /v1/status` (aggregate counters only).
 
 Alternatives considered: shared tmux socket via `TMUX_TMPDIR`/group permissions (rejected: changes how every SSH session starts tmux and widens socket access); running as root (rejected); keeping `agentdeck` and adding it to the dev group (does not work: the socket directory is `0700`).
+
+## ADR-021 — Real APNs through curl/openssl; native iOS push bridge; env-var TestFlight signing
+
+Date: 2026-12-08. Status: accepted (stage H2). Evidence: `docs/03-stages/H2_APNS_TESTFLIGHT.md`.
+
+Context: the relay's `ApnsPushProvider` returned a simulated success and the JWT helper signed with a placeholder when no key/library was available; the app had no native push code.
+
+Decision:
+1. The relay talks HTTP/2 to Apple with the system `curl` (nghttp2) and signs the ES256 provider token with the system `openssl`, keeping zero pip dependencies and the existing systemd sandbox. Secrets go through stdin, never argv. No fallback signing: misconfiguration fails at startup.
+2. The APNs host is chosen per device from the environment the app reports (read from `embedded.mobileprovision`; absent in TestFlight/App Store builds → production), limited to `apns.environments`. Registrations the provider can never deliver are rejected with 400.
+3. Token deactivation only for `Unregistered`, `ExpiredToken`, `BadDeviceToken`, `DeviceTokenNotForTopic`; one retry for transient errors and one provider-token refresh for `ExpiredProviderToken`.
+4. iOS uses an in-app method channel (`AgentDeckPushBridge` inside `AppDelegate.swift`) instead of a third-party push plugin; entitlements are per build configuration (Release = production).
+5. TestFlight signing and upload use App Store Connect credentials from a Codemagic variable group (environment variables), not a Codemagic integration, so the YAML validates before any Apple account exists.
+
+Alternatives considered: `httpx[http2]` + `cryptography` (rejected for v1: pip dependencies, wheels on the VPS, larger attack surface); a stdlib HTTP/2 client (rejected: too much protocol code to own); Firebase Cloud Messaging or a push plugin (rejected in ADR-018/no extra SDK); one entitlements file relying on export-time conversion to production (rejected: implicit).

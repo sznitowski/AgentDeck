@@ -332,6 +332,13 @@ class RelayStore:
             self._conn.commit()
         return device
 
+    def get_active_device(self, installation_id: str) -> Optional[DeviceRegistration]:
+        """Returns the enabled device registration of one installation, if any."""
+        for device in self.get_active_devices():
+            if device.installation_id == installation_id:
+                return device
+        return None
+
     def get_active_devices(self) -> List[DeviceRegistration]:
         """Returns all currently enabled device registrations."""
         with self._lock:
@@ -375,6 +382,35 @@ class RelayStore:
                 (event_id,),
             )
             return cursor.fetchone() is not None
+
+    def claim_event(self, event_id: str, server_id: str) -> bool:
+        """Atomically marks an event as taken before delivery.
+
+        Returns True for exactly one caller per event_id, even when the
+        Companion retries while a slow APNs delivery is still in flight.
+        The delivered count is added afterwards with record_event_processed.
+        """
+        with self._lock:
+            cursor = self._conn.execute(
+                """
+                INSERT INTO processed_events (event_id, server_id, received_at, dispatched_count)
+                VALUES (?, ?, ?, 0)
+                ON CONFLICT(event_id) DO NOTHING
+                """,
+                (event_id, server_id, format_iso(utc_now())),
+            )
+            self._conn.commit()
+            return cursor.rowcount == 1
+
+    def release_event_claim(self, event_id: str) -> None:
+        """Undoes claim_event when delivery crashed before anything was sent,
+        so a later retry from the Companion can deliver it."""
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM processed_events WHERE event_id = ? AND dispatched_count = 0",
+                (event_id,),
+            )
+            self._conn.commit()
 
     def record_event_processed(self, event_id: str, server_id: str, count: int = 1) -> None:
         """Records an event as processed for idempotency."""

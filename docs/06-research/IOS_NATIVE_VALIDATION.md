@@ -11,7 +11,7 @@ This checklist defines the physical device validation steps required to advance 
 - [ ] macOS Sequoia (15.x) or macOS Sonoma (14.x)
 - [ ] Xcode 16.x with Command Line Tools
 - [ ] Apple Developer Program enrollment (Team ID with Push Notification entitlement)
-- [ ] Registered App ID `com.agentdeck.app` with Push Notifications capability enabled
+- [ ] Registered App ID `com.forjaloop.agentdeck` with Push Notifications capability enabled
 - [ ] Generated APNs Provider Key (`AuthKey_<KEY_ID>.p8`)
 - [ ] Physical iPhone running iOS 18.x or iOS 17.x connected via USB / Wi-Fi debugging
 
@@ -34,7 +34,7 @@ flutter build ios --no-codesign
 1. Open `ios/Runner.xcworkspace` in Xcode.
 2. Under **Signing & Capabilities**:
    - Select your Apple Developer Team.
-   - Verify Bundle Identifier matches `com.agentdeck.app`.
+   - Verify Bundle Identifier matches `com.forjaloop.agentdeck`.
    - Add **Push Notifications** capability.
    - Add **Background Modes** (Remote notifications) if background fetch is enabled.
 3. Deploy to physical iPhone via Xcode or `flutter run -d <iPhone_Device_ID>`.

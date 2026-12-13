@@ -14,6 +14,7 @@ import '../features/connections/infrastructure/dart_ssh_transport.dart';
 import '../features/connections/infrastructure/file_known_host_repository.dart';
 import '../features/connections/infrastructure/platform_secure_credential_store.dart';
 import '../features/notifications/application/notification_coordinator.dart';
+import '../features/notifications/application/push_registration_service.dart';
 import '../features/notifications/application/push_relay_pairing_service.dart';
 import '../features/notifications/domain/relay_config_repository.dart';
 import '../features/notifications/infrastructure/file_relay_config_repository.dart';
@@ -37,6 +38,7 @@ import '../features/notifications/domain/push_notification_service.dart';
 import '../features/notifications/domain/push_relay_client.dart';
 import '../features/notifications/infrastructure/file_push_registration_repository.dart';
 import '../features/notifications/infrastructure/http_push_relay_client.dart';
+import '../features/notifications/infrastructure/method_channel_push_notification_service.dart';
 import '../features/notifications/infrastructure/push_notification_service_impl.dart';
 
 class AgentDeckServices {
@@ -59,6 +61,7 @@ class AgentDeckServices {
     required this.pushRelayClient,
     required this.pushRelayPairing,
     required this.relayConfig,
+    required this.pushRegistration,
   });
 
   final ServerProfileRepository profiles;
@@ -79,6 +82,7 @@ class AgentDeckServices {
   final PushRelayClient pushRelayClient;
   final PushRelayPairingService pushRelayPairing;
   final RelayConfigRepository relayConfig;
+  final PushRegistrationService pushRegistration;
 
   static Future<AgentDeckServices> bootstrap({
     Directory? directory,
@@ -150,8 +154,10 @@ class AgentDeckServices {
       companionCursorRepository: companionCursors,
     );
 
-    final pushService =
-        pushNotificationService ?? const UnavailablePushNotificationService();
+    final pushService = pushNotificationService ??
+        (Platform.isIOS
+            ? MethodChannelPushNotificationService()
+            : const UnavailablePushNotificationService());
     final pushRelayClient = pushRelay ?? const HttpPushRelayClient();
     // The installation token lives only in the Keychain-backed credential store.
     final pushRelayPairing = PushRelayPairingService(
@@ -179,10 +185,29 @@ class AgentDeckServices {
       pushRelayClient: pushRelayClient,
       pushRelayPairing: pushRelayPairing,
       relayConfig: relayConfig,
+      pushRegistration: PushRegistrationService(
+        push: pushService,
+        pairing: pushRelayPairing,
+        identity: installationIdentity,
+        relayConfig: relayConfig,
+        registrations: pushRegistrations,
+      ),
     );
   }
 
+  /// Starts push work that needs the running app: reads a notification tap
+  /// that launched the app, registers the APNs token at launch and on every
+  /// rotation. Never throws (network/relay problems surface in Settings).
+  Future<void> startPushServices() async {
+    try {
+      final push = pushService;
+      if (push is MethodChannelPushNotificationService) await push.initialize();
+      pushRegistration.start();
+    } catch (_) {}
+  }
+
   Future<void> dispose() async {
+    await pushRegistration.dispose();
     await notifications.dispose();
     await connection.dispose();
   }

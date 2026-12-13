@@ -7,6 +7,7 @@ Reproducible install of the **Server Companion**, the **Push Relay** and **Caddy
 | `build-release.sh` | your machine (bash + git) | `git archive HEAD` → `build/releases/agentdeck-server-<sha>.tar.gz` |
 | `provision.sh` | VPS, root, from the extracted tarball | users, directories, units, configs and secrets (generated on the host), Caddy, optional firewall. Idempotent. Refuses a Caddyfile it did not write unless `--replace-caddyfile` |
 | `install-release.sh` | VPS, root | unpack, verify, switch `/opt/agentdeck/current`, restart, health check, **automatic rollback** |
+| `configure-apns.sh` | VPS, root | installs the APNs `.p8` key (relay-only, 0400), enables real APNs in the relay config, verifies offline (`apns check`) and live (`apnsConfigured`), restores the previous config on failure |
 | `rollback.sh` | VPS, root | back to the previous release (run again to roll forward) |
 | `healthcheck.sh` | VPS, root | services active and stable, users, loopback-only relay, HTTPS through Caddy, CLI usable by the dev user |
 

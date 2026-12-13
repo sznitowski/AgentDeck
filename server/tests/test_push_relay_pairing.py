@@ -388,7 +388,7 @@ class TestHardening(RelayHttpBase):
         conn.close()
 
     def test_internal_errors_are_sanitized(self):
-        with mock.patch.object(self.store, "is_event_processed", side_effect=RuntimeError("secret-internal-detail /etc/passwd")):
+        with mock.patch.object(self.store, "claim_event", side_effect=RuntimeError("secret-internal-detail /etc/passwd")):
             with self.assertLogs("agentdeck.push_relay", level="ERROR"):
                 status, body = self.call("POST", "/v1/companion-events", EVENT, self.companion_headers())
         self.assertEqual(status, 500)

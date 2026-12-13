@@ -228,7 +228,7 @@ class TestRegisterFieldValidation(RelayHttpBase):
         token = self.pair("inst_http_0001")
         status, _ = self.call("POST", "/v1/devices/register", {
             "installationId": "inst_http_0001", "deviceToken": "apns_token_12345",
-            "platform": "ios", "bundleId": "com.agentdeck.app", "appVersion": "0.1.0",
+            "platform": "ios", "bundleId": "com.forjaloop.agentdeck", "appVersion": "0.1.0",
             "enabled": True, "environment": "production", "privacyMode": "projectOnly",
         }, self.bearer(token))
         self.assertEqual(status, 200)

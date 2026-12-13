@@ -97,6 +97,20 @@ sudo -u agentdeck-relay agentdeck-push-relay pairing create -c /etc/agentdeck/pu
 
 In the app: Settings -> Push Notifications -> Set relay URL `https://relay.example.com` -> Pair with code.
 
+## 7. Real APNs
+
+After a release from H2 or later is installed (re-run `provision.sh` from it so `openssl` and `configure-apns.sh` are present):
+
+```bash
+scp AuthKey_ABC123DEFG.p8 admin@vps:/root/            # never into the repository
+sudo /opt/agentdeck/tooling/configure-apns.sh --key-file /root/AuthKey_ABC123DEFG.p8 \
+  --key-id ABC123DEFG --team-id TEAM123456 --bundle-id com.forjaloop.agentdeck --environments production
+sudo shred -u /root/AuthKey_ABC123DEFG.p8
+sudo -u agentdeck-relay agentdeck-push-relay apns send-test -c /etc/agentdeck/push-relay.json --installation-id <id>
+```
+
+Exit codes: 0 enabled; 1 rejected (nothing changed); 2 relay unhealthy, previous config restored.
+
 ## Backups
 
 Back up `/etc/agentdeck/` (configs and secret) and `/var/lib/agentdeck/relay/push-relay.db` (use `sqlite3 ... ".backup"` while running). The Companion journal is rebuildable. Not automated yet.

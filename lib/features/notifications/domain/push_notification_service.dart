@@ -37,6 +37,21 @@ class PushNotificationPayload {
   final DateTime receivedAt;
 }
 
+/// Identity of the running build, reported to the Push Relay with the token.
+class PushAppInfo {
+  const PushAppInfo({
+    required this.bundleId,
+    required this.appVersion,
+    required this.apnsEnvironment,
+  });
+
+  final String bundleId;
+  final String appVersion;
+
+  /// `sandbox` (development-signed builds) or `production` (TestFlight/App Store).
+  final String apnsEnvironment;
+}
+
 /// Abstract contract for native iOS Push Notifications and APNs token lifecycle.
 abstract class PushNotificationService {
   /// Queries current iOS notification authorization status.
@@ -62,4 +77,7 @@ abstract class PushNotificationService {
 
   /// Clears pending cold-start destination after handling.
   void clearPendingNotificationTap();
+
+  /// Bundle ID, version and APNs environment of this build.
+  Future<PushAppInfo> getAppInfo();
 }

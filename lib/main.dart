@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'app/agentdeck_app.dart';
@@ -8,6 +10,7 @@ Future<void> main() async {
   try {
     final services = await AgentDeckServices.bootstrap();
     runApp(AgentDeckApp(services: services));
+    unawaited(services.startPushServices());
   } catch (_) {
     runApp(const MaterialApp(
       home: Scaffold(

@@ -11,7 +11,7 @@
     "environment": "sandbox",
     "teamId": "YOUR_TEAM_ID",
     "keyId": "YOUR_KEY_ID",
-    "bundleId": "com.agentdeck.app",
+    "bundleId": "com.forjaloop.agentdeck",
     "privateKeyPath": "/path/outside/repo/AuthKey.p8"
   },
   "security": {

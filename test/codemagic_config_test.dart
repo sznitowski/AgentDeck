@@ -39,20 +39,35 @@ void main() {
 
       // 4. Workflow 2: ios-testflight exists as scaffold
       expect(content.contains('ios-testflight:'), isTrue);
-      expect(content.contains('com.agentdeck.app'), isTrue);
+      expect(content.contains('com.forjaloop.agentdeck'), isTrue);
 
-      // 5. ios-testflight does NOT have active publishing that causes Codemagic validation errors
-      // Lines under ios-testflight must not contain uncommented `auth: integration` or active `publishing:`
+      // 5. ios-testflight: push-enabled signed build, credentials only from
+      // the Codemagic variable group (never `auth: integration`, which made
+      // the whole file invalid before an integration existed), manual start.
       final testflightChunk =
           content.substring(content.indexOf('ios-testflight:'));
-      final activePublishingLines = testflightChunk.split('\n').where((l) {
-        final trimmed = l.trim();
-        return !trimmed.startsWith('#') &&
-            (trimmed == 'publishing:' || trimmed.startsWith('auth:'));
-      }).toList();
-      expect(activePublishingLines, isEmpty,
+      final activeLines = testflightChunk
+          .split('\n')
+          .map((l) => l.trim())
+          .where((l) => l.isNotEmpty && !l.startsWith('#'))
+          .toList();
+      expect(activeLines.any((l) => l.startsWith('auth:')), isFalse,
           reason:
-              'ios-testflight must not contain active publishing without real integration');
+              'publishing must use env-var credentials, not an integration');
+      expect(activeLines.contains('integrations:'), isFalse);
+      expect(activeLines.contains('triggering:'), isFalse,
+          reason: 'TestFlight uploads must be started manually');
+      expect(
+          testflightChunk.contains(r'api_key: $APP_STORE_CONNECT_PRIVATE_KEY'),
+          isTrue);
+      expect(testflightChunk.contains('RunnerRelease.entitlements'), isTrue);
+      expect(testflightChunk.contains('aps-environment'), isTrue);
+      expect(testflightChunk.contains('--export-options-plist'), isTrue);
+      expect(testflightChunk.contains('submit_to_testflight: false'), isTrue);
+      for (final secretLike in ['BEGIN PRIVATE KEY', '.p8', 'issuer_id: "']) {
+        expect(content.contains(secretLike), isFalse,
+            reason: 'no Apple credential may be committed ($secretLike)');
+      }
 
       // 6. Ensure lines have no illegal tabs (strict YAML compliance)
       for (var i = 0; i < lines.length; i++) {

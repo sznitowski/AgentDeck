@@ -32,6 +32,15 @@ expect_fail() {
 }
 as_dev() { runuser -l "$DEV" -c "$1"; }
 main_pid() { systemctl show -p MainPID --value "$1"; }
+# The companion's first scan is a silent baseline; a transition that happens
+# before it is absorbed. Wait until the service has run several 2 s cycles.
+wait_companion_scanning() {
+  for _ in $(seq 1 30); do
+    local pid; pid=$(main_pid "$CUNIT")
+    if [ "${pid:-0}" != 0 ] && [ "$(ps -o etimes= -p "$pid" | tr -d ' ')" -ge 10 ] 2>/dev/null; then return 0; fi
+    sleep 1
+  done
+}
 pane_pid() { as_dev "tmux display-message -p -t $SESSION '#{pane_pid}'"; }
 # wait_event TYPE MIN_SEQ: waits for a journal event of TYPE for $PROJECT with sequence > MIN_SEQ.
 wait_event() {
@@ -168,7 +177,7 @@ expect "live service namespace: can write its journal dir" nsenter -t "$CPID" -m
 
 # ---------------------------------------------------------------------------
 scenario F "The service observer detects the dev user's session"
-sleep 3   # let the baseline scan see the running agent
+wait_companion_scanning   # baseline scan has seen the running agent
 seq0=$(last_seq)
 as_dev "printf '[WAITING_USER] Approve command? [y/n]\n' > ~/.lab/stage1"
 expect "journal gets agentWaitingUser for $PROJECT from the service" wait_event agentWaitingUser "$seq0"
@@ -195,7 +204,7 @@ expect "tmux session still alive" as_dev "tmux has-session -t $SESSION"
 expect "same agent process (pane pid $PANE_PID)" test "$(pane_pid)" = "$PANE_PID"
 systemctl stop "$CUNIT"
 expect "session survives a full service stop" as_dev "tmux has-session -t $SESSION"
-systemctl start "$CUNIT"; sleep 3
+systemctl start "$CUNIT"; wait_companion_scanning
 seq1=$(last_seq)
 as_dev "printf '[FAILED] lab agent crashed\n' > ~/.lab/stage2"
 expect "after restart the new service process detects the session (agentFailed)" wait_event agentFailed "$seq1"
@@ -315,8 +324,124 @@ systemctl daemon-reload
 expect "healthy after removing the lab fault drop-ins" $TOOLING/healthcheck.sh --wait 20
 expect "agent session still alive after scenario M" bash -c "[ \"\$(runuser -l $DEV -c \"tmux display-message -p -t $SESSION '#{pane_pid}'\")\" = '$PANE_PID' ]"
 
+# ---------------------------------------------------------------------------
+scenario N "Real APNs path: configure-apns.sh, ES256 via openssl, HTTP/2 via curl in the relay sandbox"
+KEYDIR=/root/apnslab
+mkdir -p "$KEYDIR"
+openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt > "$KEYDIR/AuthKey_LABKEY0001.p8"
+openssl pkey -in "$KEYDIR/AuthKey_LABKEY0001.p8" -pubout -out "$KEYDIR/pub.pem"
+printf -- '-----BEGIN PRIVATE KEY-----\nbm90IGEga2V5\n-----END PRIVATE KEY-----\n' > "$KEYDIR/broken.p8"
+CFG_BEFORE=$(sha256sum /etc/agentdeck/push-relay.json | cut -d' ' -f1)
+$TOOLING/configure-apns.sh --key-file "$KEYDIR/broken.p8" --key-id LABKEY0001 --team-id LABTEAM001 \
+  --bundle-id com.forjaloop.agentdeck >/tmp/apns-bad.out 2>&1; rc=$?
+expect "broken key rejected by configure-apns.sh (rc=$rc)" test "$rc" = 1
+grep -o '"error": "[^"]*"' /tmp/apns-bad.out | head -1 | sed 's/^/        -> /'
+expect "relay config restored byte-identical" test "$(sha256sum /etc/agentdeck/push-relay.json | cut -d' ' -f1)" = "$CFG_BEFORE"
+expect "relay healthy and still apnsConfigured=false" bash -c "$TOOLING/healthcheck.sh >/dev/null && curl -fsS http://127.0.0.1:8443/v1/health | grep -q '\"apnsConfigured\": false'"
+expect "configure-apns.sh with a valid P-256 key exits 0" $TOOLING/configure-apns.sh --key-file "$KEYDIR/AuthKey_LABKEY0001.p8" \
+  --key-id LABKEY0001 --team-id LABTEAM001 --bundle-id com.forjaloop.agentdeck --environments production
+expect "key is agentdeck-relay 0400 inside root:agentdeck-relay 0750" bash -c \
+  "[ \"\$(stat -c '%U %a' /etc/agentdeck/secrets/AuthKey.p8)\" = 'agentdeck-relay 400' ] && [ \"\$(stat -c '%U:%G %a' /etc/agentdeck/secrets)\" = 'root:agentdeck-relay 750' ]"
+expect "live relay reports apnsConfigured=true" bash -c "curl -fsS http://127.0.0.1:8443/v1/health | grep -q '\"apnsConfigured\": true'"
+expect "apns check as agentdeck-relay (openssl ES256 + curl HTTP/2)" runuser -u agentdeck-relay -- /usr/local/bin/agentdeck-push-relay apns check -c /etc/agentdeck/push-relay.json
+grep -E '"runtime"' /tmp/lab.out | sed 's/^/        /'
+expect "health check now includes the APNs check" bash -c "$TOOLING/healthcheck.sh | grep -q 'PASS  relay reports APNs configured'"
+
+# Regression (H2 review): a failure AFTER the new key was copied must restore
+# the previous key and config (the first version only deleted its backup).
+openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt > "$KEYDIR/AuthKey_LABKEY0002.p8"
+KEY_A_SUM=$(sha256sum /etc/agentdeck/secrets/AuthKey.p8 | cut -d' ' -f1)
+CFG_A_SUM=$(sha256sum /etc/agentdeck/push-relay.json | cut -d' ' -f1)
+mkdir -p /tmp/failpy && printf '#!/bin/sh\nexit 42\n' > /tmp/failpy/python3 && chmod +x /tmp/failpy/python3
+PATH="/tmp/failpy:$PATH" $TOOLING/configure-apns.sh --key-file "$KEYDIR/AuthKey_LABKEY0002.p8" --key-id LABKEY0002 \
+  --team-id LABTEAM001 --bundle-id com.forjaloop.agentdeck >/tmp/apns-midfail.out 2>&1; rc=$?
+grep -E 'interrupted|restored and verified|RESTORE' /tmp/apns-midfail.out | sed 's/^/        /'
+expect "mid-way failure exits non-zero (rc=$rc)" test "$rc" -ne 0
+expect "previous APNs key restored byte-identical" test "$(sha256sum /etc/agentdeck/secrets/AuthKey.p8 | cut -d' ' -f1)" = "$KEY_A_SUM"
+expect "restored key still agentdeck-relay 0400" test "$(stat -c '%U %a' /etc/agentdeck/secrets/AuthKey.p8)" = 'agentdeck-relay 400'
+expect "relay config restored byte-identical" test "$(sha256sum /etc/agentdeck/push-relay.json | cut -d' ' -f1)" = "$CFG_A_SUM"
+expect "restore reported as verified" grep -q 'restored and verified' /tmp/apns-midfail.out
+expect "no backup copy of a key left in /tmp" bash -c "! find /tmp -maxdepth 2 -path '/tmp/tmp.*' -name AuthKey.p8 2>/dev/null | grep -q ."
+expect "relay healthy and still apnsConfigured=true" bash -c "$TOOLING/healthcheck.sh >/dev/null && curl -fsS http://127.0.0.1:8443/v1/health | grep -q '\"apnsConfigured\": true'"
+rm -rf /tmp/failpy
+
+# Registration through Caddy is validated against the real provider.
+HEXTOK=$(python3 -c 'print("ab" * 32)')
+reg_code() {
+  https -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $TOKEN" \
+    -d "{\"installationId\":\"$INST\",\"deviceToken\":\"$1\",\"environment\":\"$2\",\"bundleId\":\"$3\"}" "https://$DOMAIN/v1/devices/register"
+}
+expect "hex production token for com.forjaloop.agentdeck -> 200" test "$(reg_code "$HEXTOK" production com.forjaloop.agentdeck)" = 200
+expect "sandbox token on a production-only relay -> 400" test "$(reg_code "$HEXTOK" sandbox com.forjaloop.agentdeck)" = 400
+expect "other bundle ID -> 400" test "$(reg_code "$HEXTOK" production com.other.app)" = 400
+expect "non-hex token -> 400" test "$(reg_code apns_lab_token_0001 production com.forjaloop.agentdeck)" = 400
+
+# Fake APNs behind a second Caddy (HTTP/2 server); provider runs in the relay sandbox.
+echo "127.0.0.1 apns.lab.test" >> /etc/hosts
+: > /tmp/fake_apns.jsonl
+setsid python3 -I "$SRC/tool/vps_lab/fake_apns.py" 9443 "$KEYDIR/pub.pem" /tmp/fake_apns.jsonl com.forjaloop.agentdeck >/tmp/fake_apns.out 2>&1 &
+cat > /tmp/apns.Caddyfile <<'EOF'
+{
+	local_certs
+	skip_install_trust
+	admin off
+	http_port 9080
+	https_port 9444
+	storage file_system /root/caddy-apns
+}
+apns.lab.test:9444 {
+	reverse_proxy 127.0.0.1:9443
+}
+EOF
+setsid caddy run --config /tmp/apns.Caddyfile --adapter caddyfile >/tmp/caddy-apns.log 2>&1 &
+for _ in $(seq 1 30); do [ -f /root/caddy-apns/pki/authorities/local/root.crt ] && ss -Hltn 'sport = :9444' | grep -q . && break; sleep 1; done
+install -m 0644 /root/caddy-apns/pki/authorities/local/root.crt /etc/agentdeck/lab-apns-ca.crt
+sleep 2
+proto=$(curl -s -o /dev/null -w '%{http_version}' --http2 --cacert /etc/agentdeck/lab-apns-ca.crt -X POST https://apns.lab.test:9444/3/device/probe)
+expect "fake APNs endpoint speaks HTTP/2 (curl reports $proto)" test "$proto" = 2
+systemd-run --wait --pipe --quiet -p User=agentdeck-relay -p ProtectSystem=strict -p ProtectHome=yes \
+  -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes -p MemoryDenyWriteExecute=yes \
+  -p RestrictNamespaces=yes -p SystemCallArchitectures=native -p 'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6' \
+  python3 -I "$SRC/tool/vps_lab/apns_probe.py" /opt/agentdeck/current/server /etc/agentdeck/secrets/AuthKey.p8 \
+  /etc/agentdeck/lab-apns-ca.crt apns.lab.test:9444 >/tmp/probe.out 2>&1
+sed 's/^/        /' /tmp/probe.out
+probe() { python3 - "$1" "$2" <<'PY'
+import json, sys
+case, expr = sys.argv[1], sys.argv[2]
+rows = {}
+for line in open("/tmp/probe.out"):
+    try:
+        r = json.loads(line)
+        rows[r["case"]] = r
+    except ValueError:
+        pass
+r = rows.get(case)
+sys.exit(0 if r is not None and eval(expr, {}, {"r": r}) else 1)
+PY
+}
+expect "runtime: curl with HTTP2 inside the sandbox" probe runtime '"HTTP2" in r["summary"]'
+expect "aa: 200 with apns-id, first attempt" probe aa 'r["success"] and r["status"] == 200 and len(r["apnsId"]) == 36 and r["attempts"] == 1'
+expect "bb: 410 Unregistered -> deactivate" probe bb 'r["status"] == 410 and r["reason"] == "Unregistered" and r["deactivate"]'
+expect "cc: 400 BadDeviceToken -> deactivate" probe cc 'r["status"] == 400 and r["reason"] == "BadDeviceToken" and r["deactivate"]'
+expect "dd: ExpiredProviderToken -> retried and delivered" probe dd 'r["success"] and r["attempts"] == 2'
+expect "ee: 503 retried once, then reported" probe ee 'not r["success"] and r["status"] == 503 and r["attempts"] == 2 and not r["deactivate"]'
+expect "fake APNs saw 7 requests, every JWT verified ES256 with the lab public key" python3 -c '
+import json
+rows = [json.loads(l) for l in open("/tmp/fake_apns.jsonl") if l.strip()]
+rows = [r for r in rows if r["path"] != "/3/device/probe"]
+assert len(rows) == 7, len(rows)
+assert all(r["jwtValid"] for r in rows)
+assert all(r["topic"] == "com.forjaloop.agentdeck" and r["pushType"] == "alert" and r["priority"] == "10" for r in rows)
+assert all(r["collapseId"] == "agent:lab" for r in rows)
+ok = [r for r in rows if r["path"].endswith("a" * 64)][0]
+assert ok["payload"]["aps"]["alert"]["body"] == "quote \" and \\ backslash", ok["payload"]
+'
+pkill -f fake_apns.py || true
+pkill -f apns.Caddyfile || true
+expect "everything healthy after scenario N" $TOOLING/healthcheck.sh --wait 20
+
 echo
 echo "===================================================="
-echo "H1.2 VPS LAB: $PASS passed, $FAIL failed"
+echo "H1.2/H2 VPS LAB: $PASS passed, $FAIL failed"
 echo "===================================================="
 [ "$FAIL" -eq 0 ]

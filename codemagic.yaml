@@ -53,25 +53,26 @@ workflows:
       - /Users/builder/Library/Logs/gym/*.log
 
   # ----------------------------------------------------------------------------
-  # WORKFLOW 2: iOS TestFlight Release Build (Future Gated Release)
-  # ----------------------------------------------------------------------------
-  # Purpose: Build a signed production IPA and distribute it to TestFlight
-  # for runtime validation on physical iPhones.
-  # NOTE: Requires Apple Developer Program account and App Store Connect API
-  # credentials configured in Codemagic environment variables / integrations.
+  # WORKFLOW 2: iOS TestFlight (signed, push-enabled)
   # ----------------------------------------------------------------------------
   ios-testflight:
+    # Start it manually from the Codemagic UI (no triggering): every run uploads
+    # a build to App Store Connect. Apple credentials live only in the Codemagic
+    # variable group `app_store_credentials` (never in this repository):
+    #   APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_KEY_IDENTIFIER,
+    #   APP_STORE_CONNECT_PRIVATE_KEY (App Store Connect API key, App Manager),
+    #   CERTIFICATE_PRIVATE_KEY (RSA key used to create/reuse the distribution cert).
+    # The App ID must have the Push Notifications capability enabled, or the
+    # profile check below stops the build. Steps: docs/03-stages/H2_APNS_TESTFLIGHT.md
     name: iOS TestFlight Signed Release
     max_build_duration: 60
     instance_type: mac_mini_m2
     environment:
       groups:
-        - app_store_credentials # Defined in Codemagic UI: contains API key, Key ID, Issuer ID, Cert key
+        - app_store_credentials
       vars:
-        BUNDLE_ID: "com.agentdeck.app"
-        XCODE_WORKSPACE: "ios/Runner.xcworkspace"
-        XCODE_SCHEME: "Runner"
-        APP_STORE_APPLE_ID: 0000000000 # Placeholder: numerical Apple ID from App Store Connect
+        BUNDLE_ID: "com.forjaloop.agentdeck"
+        APP_VERSION: "0.1.0"
       flutter: 3.47.5
       xcode: latest
       cocoapods: default
@@ -79,20 +80,23 @@ workflows:
       cache_paths:
         - $FLUTTER_ROOT/.pub-cache
         - $HOME/Library/Caches/CocoaPods
-    triggering:
-      events:
-        - tag
-      tag_patterns:
-        - pattern: 'v*'
-          include: true
     scripts:
+      - name: Check signing inputs (values are never printed)
+        script: |
+          missing=0
+          for v in APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_KEY_IDENTIFIER APP_STORE_CONNECT_PRIVATE_KEY CERTIFICATE_PRIVATE_KEY; do
+            if [ -z "$(printenv "$v")" ]; then echo "Missing $v in the app_store_credentials group"; missing=1; fi
+          done
+          aps=$(/usr/libexec/PlistBuddy -c 'Print :aps-environment' ios/Runner/RunnerRelease.entitlements 2>/dev/null || true)
+          if [ "$aps" != "production" ]; then echo "RunnerRelease.entitlements must set aps-environment=production"; missing=1; fi
+          exit $missing
       - name: Run AgentDeck CI Quality Gates
         script: |
           bash tool/ci_verify.sh
       - name: Initialize Keychain for Signing
         script: |
           keychain initialize
-      - name: Fetch Apple Signing Profiles
+      - name: Fetch App Store signing files
         script: |
           app-store-connect fetch-signing-files "$BUNDLE_ID" \
             --type IOS_APP_STORE \
@@ -103,24 +107,42 @@ workflows:
       - name: Apply Profiles to Xcode Project
         script: |
           xcode-project use-profiles
+      - name: Verify the App Store profile allows push (aps-environment=production)
+        script: |
+          found=0
+          for dir in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+            for p in "$dir"/*.mobileprovision; do
+              [ -f "$p" ] || continue
+              security cms -D -i "$p" > "$TMPDIR/agentdeck-profile.plist" 2>/dev/null || continue
+              app_id=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$TMPDIR/agentdeck-profile.plist" 2>/dev/null || true)
+              case "$app_id" in *".$BUNDLE_ID") ;; *) continue ;; esac
+              aps=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:aps-environment' "$TMPDIR/agentdeck-profile.plist" 2>/dev/null || true)
+              echo "Profile $(basename "$p") for $BUNDLE_ID: aps-environment=${aps:-MISSING}"
+              [ "$aps" = "production" ] && found=1
+            done
+          done
+          rm -f "$TMPDIR/agentdeck-profile.plist"
+          if [ "$found" != 1 ]; then
+            echo "No App Store profile for $BUNDLE_ID includes Push Notifications."
+            echo "Enable Push Notifications on the App ID (developer.apple.com > Identifiers), delete the old profile, and run again."
+            exit 1
+          fi
       - name: Build Signed Production IPA
         script: |
           flutter build ipa --release \
-            --build-name="0.1.0" \
-            --build-number="$BUILD_NUMBER"
+            --build-name="$APP_VERSION" \
+            --build-number="$BUILD_NUMBER" \
+            --export-options-plist="$HOME/export_options.plist"
     artifacts:
       - build/ios/ipa/*.ipa
-      - /Users/builder/Library/Logs/gym/*.log
-    # --------------------------------------------------------------------------
-    # Publishing to TestFlight (Configured after Apple Developer enrollment)
-    # --------------------------------------------------------------------------
-    # TODO: Enable App Store Connect publishing only after the real
-    # Codemagic App Store Connect integration has been configured in the UI.
-    #
-    # publishing:
-    #   app_store_connect:
-    #     auth: integration
-    #     submit_to_testflight: true
-    #     expire_build_submitted_for_review: true
-    #     beta_groups:
-    #       - Internal Testers
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        # Environment-variable credentials (resolved at run time); no
+        # `integrations:` block, so the unsigned workflow stays valid even
+        # before any Apple credential exists in Codemagic.
+        api_key: $APP_STORE_CONNECT_PRIVATE_KEY
+        key_id: $APP_STORE_CONNECT_KEY_IDENTIFIER
+        issuer_id: $APP_STORE_CONNECT_ISSUER_ID
+        # Upload only: internal testers get the build without beta review.
+        submit_to_testflight: false

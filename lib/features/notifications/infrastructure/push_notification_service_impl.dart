@@ -62,6 +62,15 @@ class FakePushNotificationService implements PushNotificationService {
     _pendingTap = null;
   }
 
+  PushAppInfo appInfo = const PushAppInfo(
+    bundleId: 'com.forjaloop.agentdeck',
+    appVersion: '0.1.0',
+    apnsEnvironment: 'sandbox',
+  );
+
+  @override
+  Future<PushAppInfo> getAppInfo() async => appInfo;
+
   // Helper test methods
   void emitTokenRefresh(String newToken) {
     initialToken = newToken;
@@ -121,4 +130,11 @@ class UnavailablePushNotificationService implements PushNotificationService {
 
   @override
   void clearPendingNotificationTap() {}
+
+  @override
+  Future<PushAppInfo> getAppInfo() async => const PushAppInfo(
+        bundleId: 'com.forjaloop.agentdeck',
+        appVersion: '0.0.0',
+        apnsEnvironment: 'production',
+      );
 }

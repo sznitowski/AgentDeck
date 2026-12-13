@@ -55,6 +55,9 @@ run_checks() {
   check "relay port $RELAY_PORT bound to loopback only" relay_loopback_only || failed=1
   check "companion CLI usable by $DEV_USER (app SSH path)" \
     bash -c "runuser -u '$DEV_USER' -- /usr/local/bin/agentdeck-companion health --json | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get(\"status\")==\"ok\" else 1)'" || failed=1
+  if python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("apns",{}).get("enabled") else 1)' "$RELAY_CONFIG" 2>/dev/null; then
+    check "relay reports APNs configured (apns.enabled in config)"       bash -c "curl -fsS --max-time 5 http://127.0.0.1:$RELAY_PORT/v1/health | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get(\"apnsConfigured\") is True else 1)'" || failed=1
+  fi
   if [ -n "${RELAY_DOMAIN:-}" ]; then
     check "relay /v1/health ok via HTTPS (Caddy, $RELAY_DOMAIN)" https_health || failed=1
   fi

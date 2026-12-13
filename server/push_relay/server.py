@@ -284,6 +284,11 @@ class PushRelayHandler(BaseHTTPRequestHandler):
             device = DeviceRegistration.from_dict(data)
         except (TypeError, ValueError):
             raise HttpError(400, "invalid_request")
+        # With real APNs: reject registrations that could never be delivered
+        # (other bundle ID/topic, environment not enabled, non-hex token).
+        provider_error = self.push_provider.registration_error(device)
+        if provider_error:
+            raise HttpError(400, provider_error)
         saved = self.store.register_device(device)
         self._send_json(200, {
             "schemaVersion": SCHEMA_VERSION,
@@ -316,8 +321,9 @@ class PushRelayHandler(BaseHTTPRequestHandler):
         if not event.event_id:
             raise HttpError(400, "invalid_event")
 
-        # Idempotency / dedup
-        if self.store.is_event_processed(event.event_id):
+        # Idempotency / dedup: claim atomically BEFORE delivering, so a retry
+        # that arrives while a slow APNs delivery is in flight is deduplicated.
+        if not self.store.claim_event(event.event_id, event.server_id):
             self._send_json(200, {
                 "schemaVersion": SCHEMA_VERSION,
                 "status": "accepted",
@@ -328,28 +334,34 @@ class PushRelayHandler(BaseHTTPRequestHandler):
             return
 
         pushed_count = 0
-        for dev in self.store.get_active_devices():
-            payload = format_apns_payload(event, privacy_mode=dev.privacy_mode)
-            collapse_id = f"agent:{event.agent_instance_id}" if event.agent_instance_id else None
-            # Priority: 10 for interactive prompt / critical error; 5 for info
-            priority = 10 if event.severity in ("actionRequired", "critical") else 5
-            result = self.push_provider.send_push(
-                device=dev,
-                payload=payload,
-                collapse_id=collapse_id,
-                priority=priority,
-            )
-            if result.is_unregistered:
-                self.store.deactivate_device_by_token(dev.device_token)
-            self.store.log_delivery(
-                event_id=event.event_id,
-                device_token=dev.device_token,
-                status="delivered" if result.success else "failed",
-                apns_id=result.apns_id,
-                error=result.reason,
-            )
-            if result.success:
-                pushed_count += 1
+        try:
+            for dev in self.store.get_active_devices():
+                payload = format_apns_payload(event, privacy_mode=dev.privacy_mode)
+                collapse_id = f"agent:{event.agent_instance_id}" if event.agent_instance_id else None
+                # Priority: 10 for interactive prompt / critical error; 5 for info
+                priority = 10 if event.severity in ("actionRequired", "critical") else 5
+                result = self.push_provider.send_push(
+                    device=dev,
+                    payload=payload,
+                    collapse_id=collapse_id,
+                    priority=priority,
+                )
+                if result.is_unregistered:
+                    self.store.deactivate_device_by_token(dev.device_token)
+                self.store.log_delivery(
+                    event_id=event.event_id,
+                    device_token=dev.device_token,
+                    status="delivered" if result.success else "failed",
+                    apns_id=result.apns_id,
+                    error=result.reason,
+                )
+                if result.success:
+                    pushed_count += 1
+        except Exception:
+            # Nothing delivered: let a Companion retry deliver it later.
+            if pushed_count == 0:
+                self.store.release_event_claim(event.event_id)
+            raise
 
         self.store.record_event_processed(event.event_id, event.server_id, count=pushed_count)
         self._send_json(200, {

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/domain/installation_identity.dart';
 import '../../shared/page_frame.dart';
+import '../notifications/application/push_registration_service.dart';
 import '../notifications/application/push_relay_pairing_service.dart';
 import '../notifications/domain/push_device_registration.dart';
 import '../notifications/domain/push_notification_service.dart';
@@ -20,6 +21,7 @@ class SettingsPage extends StatelessWidget {
     this.installationIdentity,
     this.pushRegistrations,
     this.relayConfig,
+    this.pushRegistration,
   });
 
   final PushNotificationService? pushService;
@@ -28,6 +30,7 @@ class SettingsPage extends StatelessWidget {
   final InstallationIdentityRepository? installationIdentity;
   final PushRegistrationRepository? pushRegistrations;
   final RelayConfigRepository? relayConfig;
+  final PushRegistrationService? pushRegistration;
 
   bool get _notificationsAvailable =>
       pushService != null &&
@@ -35,7 +38,8 @@ class SettingsPage extends StatelessWidget {
       pushRelayPairing != null &&
       installationIdentity != null &&
       pushRegistrations != null &&
-      relayConfig != null;
+      relayConfig != null &&
+      pushRegistration != null;
 
   void _openNotificationSettings(BuildContext context) {
     Navigator.of(context).push(
@@ -44,6 +48,7 @@ class SettingsPage extends StatelessWidget {
           pushService: pushService!,
           relayClient: pushRelayClient!,
           pairing: pushRelayPairing!,
+          registration: pushRegistration!,
           identityRepo: installationIdentity!,
           registrationRepo: pushRegistrations,
           relayConfig: relayConfig!,
