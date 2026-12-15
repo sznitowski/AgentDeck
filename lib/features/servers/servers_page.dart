@@ -9,6 +9,7 @@ import '../../core/domain/profiles.dart';
 import '../../core/domain/remote_contracts.dart';
 import '../connections/application/ssh_connection_service.dart';
 import '../connections/domain/ssh_models.dart';
+import '../connections/infrastructure/ssh_private_key.dart';
 import 'domain/server_profile_repository.dart';
 import '../terminal/terminal_page.dart';
 import '../tmux/domain/tmux_models.dart';
@@ -297,14 +298,28 @@ class _ServersPageState extends State<ServersPage> {
     }
   }
 
-  String _failureText(SshFailure failure) => switch (failure.kind) {
+  String _failureText(SshFailure failure, ServerProfile? profile) =>
+      switch (failure.kind) {
         SshFailureKind.hostMismatch =>
           'CONNECTION BLOCKED: server identity changed.\nExpected: ${failure.expected?.fingerprint}\nReceived: ${failure.received?.fingerprint}',
         SshFailureKind.hostRevoked =>
           'CONNECTION BLOCKED: host identity was revoked.',
         SshFailureKind.hostUnknown => 'Host identity was not approved.',
-        SshFailureKind.authentication =>
-          'Authentication failed. Check the credential.',
+        SshFailureKind.authentication => profile?.authenticationMethod ==
+                SshAuthenticationMethod.privateKey
+            ? 'Authentication failed: el servidor rechazó la clave. Revisá que '
+                'su clave pública esté en ~/.ssh/authorized_keys de '
+                '${profile!.username} y que el usuario sea correcto.'
+            : 'Authentication failed: el servidor rechazó la contraseña. '
+                'Revisala junto con el usuario; si el servidor solo acepta '
+                'claves, editá el servidor y elegí Private key.',
+        SshFailureKind.privateKey =>
+          'No se pudo usar la clave privada guardada. '
+              '${privateKeyIssueText(failure.keyIssue)} Editá el servidor '
+              'para corregirla.',
+        SshFailureKind.handshake =>
+          'El servidor no completó el saludo SSH. Revisá que host y puerto '
+              'apunten al servicio SSH.',
         SshFailureKind.missingCredential ||
         SshFailureKind.secureStorageUnavailable =>
           'Secure credential storage is unavailable or the credential is missing.',
@@ -459,7 +474,7 @@ class _ServersPageState extends State<ServersPage> {
               color: Theme.of(context).colorScheme.errorContainer,
               child: Padding(
                   padding: const EdgeInsets.all(16),
-                  child: SelectableText(_failureText(_failure!)))),
+                  child: SelectableText(_failureText(_failure!, p)))),
       ],
     ]));
   }
@@ -492,7 +507,10 @@ class _ServerEditorDialogState extends State<_ServerEditorDialog> {
       TextEditingController(text: widget.existing?.username ?? '');
   late final port =
       TextEditingController(text: '${widget.existing?.port ?? 22}');
-  final secret = TextEditingController();
+  // One field per method, so text typed for one method never becomes the
+  // credential of the other after switching the selector.
+  final password = TextEditingController();
+  final privateKey = TextEditingController();
   final passphrase = TextEditingController();
   late var method =
       widget.existing?.authenticationMethod ?? SshAuthenticationMethod.password;
@@ -506,12 +524,15 @@ class _ServerEditorDialogState extends State<_ServerEditorDialog> {
     host.dispose();
     user.dispose();
     port.dispose();
-    secret.dispose();
+    password.dispose();
+    privateKey.dispose();
     passphrase.dispose();
     super.dispose();
   }
 
   void _save() {
+    final usesKey = method == SshAuthenticationMethod.privateKey;
+    final secret = usesKey ? privateKey : password;
     final parsed = int.tryParse(port.text.trim());
     if (name.text.trim().isEmpty ||
         host.text.trim().isEmpty ||
@@ -526,10 +547,24 @@ class _ServerEditorDialogState extends State<_ServerEditorDialog> {
           validation = 'Enter name, host, user, valid port and a credential.');
       return;
     }
+    if (usesKey && privateKey.text.trim().isNotEmpty) {
+      final issue = checkPrivateKeyInput(privateKey.text, passphrase.text);
+      if (issue != null) {
+        setState(() => validation = privateKeyIssueText(issue));
+        return;
+      }
+    }
     Navigator.pop(
         context,
-        _ServerDraft(name.text.trim(), host.text.trim(), user.text.trim(),
-            parsed, method, environment, secret.text, passphrase.text));
+        _ServerDraft(
+            name.text.trim(),
+            host.text.trim(),
+            user.text.trim(),
+            parsed,
+            method,
+            environment,
+            secret.text,
+            usesKey ? passphrase.text : ''));
   }
 
   @override
@@ -583,7 +618,8 @@ class _ServerEditorDialogState extends State<_ServerEditorDialog> {
                     onChanged: (v) => setState(() => method = v ?? method)),
                 if (method == SshAuthenticationMethod.password)
                   TextField(
-                      controller: secret,
+                      key: const Key('server-password'),
+                      controller: password,
                       obscureText: true,
                       autocorrect: false,
                       enableSuggestions: false,
@@ -593,7 +629,8 @@ class _ServerEditorDialogState extends State<_ServerEditorDialog> {
                               : 'New password (blank keeps current)')),
                 if (method == SshAuthenticationMethod.privateKey) ...[
                   TextField(
-                      controller: secret,
+                      key: const Key('server-private-key'),
+                      controller: privateKey,
                       maxLines: 6,
                       autocorrect: false,
                       enableSuggestions: false,
@@ -604,6 +641,7 @@ class _ServerEditorDialogState extends State<_ServerEditorDialog> {
                           helperText:
                               'Visible only while entering; never shown again.')),
                   TextField(
+                      key: const Key('server-passphrase'),
                       controller: passphrase,
                       obscureText: true,
                       autocorrect: false,
@@ -625,3 +663,28 @@ class _ServerEditorDialogState extends State<_ServerEditorDialog> {
         ],
       );
 }
+
+/// Explains a rejected private key in terms of what the user should check.
+String privateKeyIssueText(PrivateKeyIssue? issue) => switch (issue) {
+      PrivateKeyIssue.publicKey =>
+        'Pegaste la clave pública (ssh-… o archivo .pub). Pegá la clave '
+            'privada: el archivo sin .pub, que empieza con '
+            '-----BEGIN OPENSSH PRIVATE KEY-----.',
+      PrivateKeyIssue.notPrivateKey =>
+        'El texto no es una clave privada. Debe empezar con '
+            '-----BEGIN … PRIVATE KEY----- y terminar con '
+            '-----END … PRIVATE KEY-----.',
+      PrivateKeyIssue.incomplete =>
+        'La clave privada está incompleta o dañada. Copiala de nuevo '
+            'completa, incluidas las líneas BEGIN y END.',
+      PrivateKeyIssue.unsupported =>
+        'Formato de clave no compatible. Usá una clave OpenSSH '
+            '(ssh-keygen) o PEM RSA/EC; PuTTY (.ppk) y PKCS#8 no se aceptan.',
+      PrivateKeyIssue.passphraseRequired =>
+        'La clave está protegida con passphrase: ingresala.',
+      PrivateKeyIssue.passphraseIncorrect =>
+        'La passphrase no abre esta clave: revisala.',
+      PrivateKeyIssue.passphraseNotNeeded =>
+        'Esta clave no tiene passphrase: dejá ese campo vacío.',
+      null => 'Revisá la clave privada.',
+    };

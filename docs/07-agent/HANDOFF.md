@@ -10,6 +10,8 @@ Assistant errors: `agentdeck-ai` (version 2) returns allowlisted error codes and
 
 Assistant conversations and drafts are kept in memory per server profile (`AssistantSessions`, owned by `NavigationShell`), so leaving to reconnect in Servers restores them; another profile gets its own conversation; nothing is resent until the user taps Send. Regression: `test/assistant_reconnect_test.dart`.
 
+SSH credentials (TestFlight 0.1.0 (4), b4a36a0): the server editor now has separate Password and Private key fields, so text typed for one method can no longer be saved as the other's credential; the passphrase is only sent with Private key, and changing method still requires a new credential. Private keys are decoded before opening the socket (`ssh_private_key.dart`): copy-and-paste whitespace is repaired, a passphrase stored for an unencrypted key is ignored, and public keys, incomplete or non-key text, unsupported formats, and missing or wrong passphrases raise `SshFailureKind.privateKey` with a `PrivateKeyIssue` and a specific message instead of `protocol` / `unsupportedAlgorithm`. A peer that is not SSH-2 reports `handshake`, and a silent one reports `timeout`. Saving rejects unusable keys. A local paramiko lab (not committed) verified password, OpenSSH, encrypted and PEM RSA keys with host-key verification and `whoami`. Regression: `test/ssh_private_key_test.dart` and `test/server_credential_fields_test.dart`. Still pending: retry on the iPhone against the VPS with both methods.
+
 ## Completed (2026-12-08, stage H2 — real APNs and TestFlight preparation)
 
 Recorded first: H1.2 deployed and validated on `relay.forjaloop.com` @ `0120dcc`; event `evt_srv_srv2253550_c5f27d09` seen in the Companion journal and the relay DB (owner-reported).

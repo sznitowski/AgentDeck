@@ -10,6 +10,7 @@ import '../../../core/domain/remote_contracts.dart';
 import '../../files/domain/remote_file_models.dart';
 import '../../files/infrastructure/dart_ssh_sftp_adapter.dart';
 import '../domain/ssh_models.dart';
+import 'ssh_private_key.dart';
 
 class DartSshTransport implements SshTransport {
   const DartSshTransport();
@@ -25,14 +26,16 @@ class DartSshTransport implements SshTransport {
     SSHClient? client;
     SshFailure? trustFailure;
     try {
+      // Decode the key before touching the network so a bad paste or
+      // passphrase is reported as such instead of a generic protocol error.
+      final identities = credential.method == SshAuthenticationMethod.privateKey
+          ? decodePrivateKey(credential.secret, credential.passphrase)
+          : null;
       socket = await SSHSocket.connect(
         profile.host,
         profile.port,
         timeout: timeouts.tcp,
       );
-      final identities = credential.method == SshAuthenticationMethod.privateKey
-          ? SSHKeyPair.fromPem(credential.secret, credential.passphrase)
-          : null;
       client = SSHClient(
         socket,
         username: profile.username,
@@ -58,6 +61,16 @@ class DartSshTransport implements SshTransport {
       await client.authenticated;
       return _DartSshHandle(client);
     } catch (error) {
+      var cause = error;
+      if (client != null && error is SSHAuthAbortError) {
+        // A failed version or algorithm exchange aborts authentication as
+        // "connection closed"; the handshake error itself completes `done`.
+        try {
+          await client.done.timeout(const Duration(milliseconds: 500));
+        } on SSHHandshakeError catch (handshake) {
+          cause = handshake;
+        } catch (_) {}
+      }
       if (client != null) {
         try {
           await client.close();
@@ -66,7 +79,7 @@ class DartSshTransport implements SshTransport {
         socket?.destroy();
       }
       if (trustFailure != null) throw trustFailure!;
-      throw _mapError(error);
+      throw _mapError(cause);
     }
   }
 
@@ -87,6 +100,11 @@ class DartSshTransport implements SshTransport {
     }
     if (error is SSHHostkeyError) {
       return const SshFailure(SshFailureKind.hostMismatch);
+    }
+    if (error is SSHHandshakeError) {
+      return SshFailure(error.message.contains('timed out')
+          ? SshFailureKind.timeout
+          : SshFailureKind.handshake);
     }
     if (error is SSHAuthAbortError || error is SSHDisconnectError) {
       return const SshFailure(SshFailureKind.closed);

@@ -18,13 +18,44 @@ enum SshFailureKind {
   unsupportedAlgorithm,
   closed,
   cancelled,
+
+  /// The stored private key could not be used; see [SshFailure.keyIssue].
+  privateKey,
+
+  /// The peer did not complete the SSH version or algorithm exchange.
+  handshake,
+}
+
+/// Why a private key was rejected locally, before any authentication attempt.
+enum PrivateKeyIssue {
+  /// An `ssh-…` / `.pub` public key was pasted instead of the private key.
+  publicKey,
+
+  /// The text has no `-----BEGIN … PRIVATE KEY-----` block.
+  notPrivateKey,
+
+  /// The block is truncated, mismatched or its content is damaged.
+  incomplete,
+
+  /// A real private key in a format the SSH library cannot read.
+  unsupported,
+
+  /// The key is encrypted and no passphrase was provided.
+  passphraseRequired,
+
+  /// The provided passphrase does not decrypt the key.
+  passphraseIncorrect,
+
+  /// A passphrase was entered for a key that is not encrypted.
+  passphraseNotNeeded,
 }
 
 class SshFailure implements Exception {
-  const SshFailure(this.kind, {this.expected, this.received});
+  const SshFailure(this.kind, {this.expected, this.received, this.keyIssue});
   final SshFailureKind kind;
   final HostIdentity? expected;
   final HostIdentity? received;
+  final PrivateKeyIssue? keyIssue;
 }
 
 class HostIdentity {
