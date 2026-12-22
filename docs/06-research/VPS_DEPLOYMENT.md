@@ -1,4 +1,4 @@
-# VPS deployment procedure (Companion + Push Relay + Caddy)
+# VPS deployment procedure (Companion + Push Relay + Caddy, optional panel)
 
 Status: **prepared and validated in a disposable systemd container (H1.2). Not yet executed on a real VPS.** Evidence: `docs/03-stages/H1_2_COMPANION_VPS.md`.
 
@@ -18,6 +18,8 @@ SSH :22 ──▶ <dev user> ── tmux ── agents (Codex, Claude Code, ...)
 ```
 
 Same host for Companion and relay is acceptable for a first personal version only because they run as different users and the relay port is loopback-only. The APNs key, when added later, belongs to `agentdeck-relay` only.
+
+With the optional private web panel (stage H4, section 8) Caddy also serves a second site, reachable only from the owner's tailnet, that proxies to the panel (user `agentdeck-panel`, `127.0.0.1:8790`, SQLite).
 
 ## Prerequisites (manual, once)
 
@@ -111,10 +113,24 @@ sudo -u agentdeck-relay agentdeck-push-relay apns send-test -c /etc/agentdeck/pu
 
 Exit codes: 0 enabled; 1 rejected (nothing changed); 2 relay unhealthy, previous config restored.
 
+## 8. Private web panel (optional, stage H4)
+
+Disabled unless `provision.sh` runs with `--panel-domain`. Full activation steps (Tailscale, owner password, network check from the PC and the iPhone), operation and restore semantics: `docs/03-stages/H4_PANEL_DEPLOYMENT.md` (ADR-023). Summary:
+
+```bash
+# after Tailscale is up on the VPS with TS_PERMIT_CERT_UID=caddy (see the H4 guide)
+sudo /tmp/ad/deploy/vps/provision.sh --dev-user <dev user> --relay-domain relay.example.com \
+  --server-id <server id> --panel-domain <vps>.<tailnet>.ts.net      # asks for the owner password twice
+sudo /opt/agentdeck/tooling/healthcheck.sh --wait 30                 # panel checks included
+```
+
+From then on `install-release.sh`, `rollback.sh` and `healthcheck.sh` cover the panel too. `--no-panel` disables it and keeps its data.
+
 ## Backups
 
-Back up `/etc/agentdeck/` (configs and secret) and `/var/lib/agentdeck/relay/push-relay.db` (use `sqlite3 ... ".backup"` while running). The Companion journal is rebuildable. Not automated yet.
+- **Panel (automated when enabled):** `agentdeck-panel-backup.timer` writes a verified daily copy to `/var/backups/agentdeck/panel/` (root 0600, newest 30 kept), and `install-release.sh` writes one before every switch. Manual copy: `panel-backup.sh --label manual`; restore: `panel-restore.sh <file>`. Copy them off the host from time to time: they hold the owner password hash and token hashes, no SSH credentials.
+- **Relay and configuration (manual):** back up `/etc/agentdeck/` (configs and secret) and `/var/lib/agentdeck/relay/push-relay.db` (use `sqlite3 ... ".backup"` while running). The Companion journal is rebuildable.
 
 ## Not validated yet
 
-Real VPS, public DNS and ACME certificates, `--firewall` (ufw), and real APNs. The lab used Caddy's internal CA (`--tls internal`).
+Real VPS, public DNS and ACME certificates, `--firewall` (ufw), and real APNs. The lab used Caddy's internal CA (`--tls internal`). For the panel: a Tailscale certificate served by Caddy and access from the real PC and iPhone (the lab simulated tailnet and Internet clients with addresses on `lo`).

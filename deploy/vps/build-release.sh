@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds a self-contained server release tarball (Companion + Push Relay + VPS tooling).
+# Builds a self-contained server release tarball (Companion + Push Relay + panel + VPS tooling).
 #
 #   deploy/vps/build-release.sh [--out DIR]                 # from git HEAD (default)
 #   deploy/vps/build-release.sh --from-worktree --version V # uncommitted tree (labs)
@@ -56,7 +56,7 @@ find "$staging" \( -name '__pycache__' -o -name '*.pyc' -o -name '*.db' -o -name
 printf '%s\n' "$version" > "$staging/VERSION"
 # git stores these as 100644; the release must be runnable as extracted.
 chmod 0755 "$staging"/deploy/vps/*.sh "$staging/server/agentdeck-companion" \
-  "$staging/server/agentdeck-push-relay" "$staging/server/agentdeck-ai"
+  "$staging/server/agentdeck-push-relay" "$staging/server/agentdeck-ai" "$staging/server/agentdeck-panel"
 
 mkdir -p "$out_dir"
 tarball="$out_dir/agentdeck-server-$version.tar.gz"

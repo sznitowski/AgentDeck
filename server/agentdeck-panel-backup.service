@@ -1,0 +1,28 @@
+[Unit]
+# Consistent online copy of the panel database into /var/backups/agentdeck/panel
+# (root only, 0600 files, newest 30 kept). Started by agentdeck-panel-backup.timer.
+Description=Backup of the AgentDeck panel database
+Documentation=file:///opt/agentdeck/current/deploy/vps/README.md
+After=agentdeck-panel.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/agentdeck/tooling/panel-backup.sh --label daily
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/backups/agentdeck
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native

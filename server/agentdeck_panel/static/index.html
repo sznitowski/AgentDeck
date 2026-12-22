@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Panel de AgentDeck</title>
+  <link rel="stylesheet" href="/assets/panel.css">
+  <script src="/assets/panel.js" defer></script>
+</head>
+<body>
+  <main id="login" class="login" hidden>
+    <form id="login-form" class="login-box">
+      <h1>AgentDeck</h1>
+      <p>Panel privado. Preparás acá los servidores y proyectos que después importa tu iPhone.</p>
+      <label for="login-password">Contraseña</label>
+      <input id="login-password" type="password" autocomplete="current-password" required>
+      <p id="login-error" class="form-error" role="alert"></p>
+      <button type="submit" class="primary">Entrar</button>
+    </form>
+  </main>
+
+  <div id="app" hidden>
+    <header class="topbar">
+      <span class="brand">AgentDeck</span>
+      <nav aria-label="Secciones">
+        <a href="#resumen" data-view="resumen">Configuración</a>
+        <a href="#importar" data-view="importar">Importar JSON</a>
+        <a href="#dispositivos" data-view="dispositivos">Dispositivos</a>
+      </nav>
+      <button id="logout" class="quiet">Salir</button>
+    </header>
+
+    <section id="view-resumen" class="view">
+      <div id="attention" class="attention" aria-live="polite"></div>
+      <div class="section-head">
+        <h2>Servidores y proyectos</h2>
+        <div class="actions">
+          <button id="add-server" class="primary">Agregar servidor</button>
+          <button id="add-project">Agregar proyecto</button>
+        </div>
+      </div>
+      <div id="servers" class="servers"></div>
+    </section>
+
+    <section id="view-importar" class="view" hidden>
+      <div class="section-head"><h2>Importar varios registros</h2></div>
+      <p class="lead">Pegá un JSON con <code>servers</code> y <code>projects</code>. Primero vas a ver qué se crea y qué se actualiza; nada cambia hasta que confirmes. Repetir la misma importación no duplica registros.</p>
+      <textarea id="import-text" spellcheck="false" rows="14" aria-label="Documento JSON"></textarea>
+      <div class="actions">
+        <button id="import-example" class="quiet">Cargar ejemplo</button>
+        <button id="import-preview" class="primary">Revisar cambios</button>
+      </div>
+      <div id="import-result"></div>
+    </section>
+
+    <section id="view-dispositivos" class="view" hidden>
+      <div class="section-head"><h2>Vincular un dispositivo</h2></div>
+      <p class="lead">En el iPhone abrí Ajustes › Panel web, escribí la dirección de este panel y el código. El código sirve una sola vez y vence a los 10 minutos.</p>
+      <div class="pairing">
+        <button id="new-code" class="primary">Generar código</button>
+        <div id="code-box" class="code-box" hidden>
+          <output id="code" class="code" aria-label="Código de vinculación"></output>
+          <p id="code-expiry" class="code-expiry"></p>
+        </div>
+      </div>
+      <h3>Dispositivos vinculados</h3>
+      <ul id="devices" class="devices"></ul>
+    </section>
+  </div>
+
+  <dialog id="server-dialog">
+    <form id="server-form" method="dialog">
+      <h2 id="server-title">Servidor</h2>
+      <label>Nombre<input name="name" required maxlength="80"></label>
+      <label>Host <small>IP o dominio, sin usuario ni puerto</small><input name="host" required class="mono" autocapitalize="off" spellcheck="false"></label>
+      <div class="row">
+        <label>Puerto<input name="port" type="number" min="1" max="65535" value="22" required></label>
+        <label>Usuario Linux<input name="username" required class="mono" autocapitalize="off" spellcheck="false"></label>
+      </div>
+      <div class="row">
+        <label>Entorno
+          <select name="environment">
+            <option value="development">Desarrollo</option>
+            <option value="staging">Staging</option>
+            <option value="production">Producción</option>
+          </select>
+        </label>
+        <label>Acceso SSH esperado
+          <select name="authMethod">
+            <option value="privateKey">Clave privada</option>
+            <option value="password">Contraseña</option>
+          </select>
+        </label>
+      </div>
+      <p class="hint">La clave o contraseña no se cargan acá: quedan solo en el llavero del iPhone.</p>
+      <p class="form-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="danger" data-delete hidden>Eliminar</button>
+        <span></span>
+        <button value="cancel" formnovalidate class="quiet">Cancelar</button>
+        <button value="save" class="primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="project-dialog">
+    <form id="project-form" method="dialog">
+      <h2 id="project-title">Proyecto</h2>
+      <label>Nombre<input name="name" required maxlength="80"></label>
+      <label>Servidor<select name="serverId" required></select></label>
+      <label>Ruta en Linux <small>absoluta, por ejemplo /home/usuario/proyecto</small><input name="path" required class="mono" autocapitalize="off" spellcheck="false"></label>
+      <label>Repositorio <small>https://, ssh:// o git@host:ruta, sin tokens</small><input name="repositoryUrl" class="mono" autocapitalize="off" spellcheck="false"></label>
+      <div class="row">
+        <label>Rama de trabajo<input name="branch" class="mono" autocapitalize="off" spellcheck="false"></label>
+        <label>Agente preferido
+          <select name="preferredAgent">
+            <option value="">Sin preferencia</option>
+            <option value="claude">Claude Code</option>
+            <option value="codex">Codex</option>
+            <option value="opencode">OpenCode</option>
+            <option value="antigravity">Antigravity</option>
+          </select>
+        </label>
+      </div>
+      <p class="hint">El agente es una preferencia. La app confirma si está instalado cuando lo detecta en el servidor.</p>
+      <p class="form-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="danger" data-delete hidden>Eliminar</button>
+        <span></span>
+        <button value="cancel" formnovalidate class="quiet">Cancelar</button>
+        <button value="save" class="primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

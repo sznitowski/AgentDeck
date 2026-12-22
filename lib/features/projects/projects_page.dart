@@ -156,9 +156,12 @@ class _ProjectsPageState extends State<ProjectsPage> {
       environment: draft.environment,
       executionPolicy: ExecutionPolicy(environment: draft.environment),
       repository: draft.repository.isNotEmpty ? draft.repository : null,
+      // Fields the local editor does not show are carried over unchanged.
+      branch: old?.branch,
       runtime: draft.runtime.isNotEmpty ? draft.runtime : null,
       preferredAgentId:
           draft.preferredAgentId.isNotEmpty ? draft.preferredAgentId : null,
+      capabilities: old?.capabilities ?? const {},
     );
 
     if (widget.projects != null) {
@@ -321,6 +324,21 @@ class _ProjectsPageState extends State<ProjectsPage> {
                               style: const TextStyle(
                                   fontFamily: 'monospace', fontSize: 12),
                             ),
+                            if (p.branch != null)
+                              Text(
+                                'Rama de trabajo: ${p.branch}',
+                                key: const Key('project-branch'),
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                            if (p.preferredAgentId != null)
+                              Text(
+                                'Agente preferido: '
+                                '${preferredAgentLabel(p.preferredAgentId!)} '
+                                '(preferencia; la instalación se confirma al '
+                                'detectarlo en Agents)',
+                                key: const Key('project-preferred-agent'),
+                                style: const TextStyle(fontSize: 13),
+                              ),
                           ],
                         ),
                       ),

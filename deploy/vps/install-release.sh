@@ -29,8 +29,10 @@ trap cleanup EXIT
 tar -xzf "$tarball" -C "$incoming" --no-same-owner --no-same-permissions
 version=$(head -n1 "$incoming/VERSION" 2>/dev/null || true)
 valid_version "$version" || die "release has no valid VERSION file"
-for f in server/agentdeck-companion server/agentdeck-push-relay \
-         server/agentdeck_companion/cli.py server/push_relay/cli.py; do
+required=(server/agentdeck-companion server/agentdeck-push-relay
+          server/agentdeck_companion/cli.py server/push_relay/cli.py)
+if panel_enabled; then required+=(server/agentdeck-panel server/agentdeck_panel/cli.py); fi
+for f in "${required[@]}"; do
   [ -f "$incoming/$f" ] || die "release is missing $f"
 done
 chown -R root:root "$incoming"
@@ -42,6 +44,16 @@ python3 -m compileall -q "$incoming/server" >/dev/null || die "release has Pytho
 if [ -f "$incoming/server/agentdeck-ai" ]; then
   chmod 0755 "$incoming/server/agentdeck-ai"
   "$incoming/server/agentdeck-ai" version >/dev/null || die "AI entry point fails"
+fi
+if [ -f "$incoming/server/agentdeck-panel" ]; then
+  chmod 0755 "$incoming/server/agentdeck-panel"
+  "$incoming/server/agentdeck-panel" version >/dev/null || die "panel entry point fails"
+fi
+# Panel data is not part of a release: back it up first, with the NEW release's
+# CLI, so a release that cannot read the current database is refused here.
+if panel_enabled && [ -f "$PANEL_DB" ]; then
+  "$HERE/panel-backup.sh" --cli "$incoming/server/agentdeck-panel" --label "pre-$version" >/dev/null ||
+    die "pre-install backup of the panel database failed; nothing was changed"
 fi
 
 release_dir="$RELEASES_DIR/$(date -u +%Y%m%dT%H%M%SZ)-$version"
@@ -57,6 +69,9 @@ ln -sfn "$CURRENT_LINK/server/agentdeck-companion" /usr/local/bin/agentdeck-comp
 ln -sfn "$CURRENT_LINK/server/agentdeck-push-relay" /usr/local/bin/agentdeck-push-relay
 if [ -f "$release_dir/server/agentdeck-ai" ]; then
   ln -sfn "$CURRENT_LINK/server/agentdeck-ai" /usr/local/bin/agentdeck-ai
+fi
+if [ -f "$release_dir/server/agentdeck-panel" ]; then
+  ln -sfn "$CURRENT_LINK/server/agentdeck-panel" "$PANEL_CLI"
 fi
 switch_current "$release_dir"
 log "current -> $(basename "$release_dir")"
@@ -80,7 +95,8 @@ warn "release $version failed to restart or is unhealthy; rolling back"
 if [ -z "$prev" ] || [ ! -d "$prev" ]; then
   mv "$release_dir" "$release_dir.failed"
   warn "no previous release to roll back to; services left stopped"
-  systemctl stop "$COMPANION_UNIT" "$RELAY_UNIT" || true
+  mapfile -t units < <(service_units)
+  systemctl stop "${units[@]}" || true
   rm -f "$CURRENT_LINK"
   exit 3
 fi
@@ -95,12 +111,12 @@ if [ "$restored_dir" != "$prev" ] || [ "$restored_version" != "$prev_version" ];
   exit 3
 fi
 if ! restart_services; then
-  warn "restart failed after rolling back to $restored_version; inspect: journalctl -u $COMPANION_UNIT -u $RELAY_UNIT"
+  warn "restart failed after rolling back to $restored_version; inspect: journalctl -u $COMPANION_UNIT -u $RELAY_UNIT -u $PANEL_UNIT"
   exit 3
 fi
 if "$HERE/healthcheck.sh" --wait 30; then
   warn "rolled back to version $restored_version ($(basename "$prev")), verified healthy; failed release kept at $release_dir.failed"
   exit 2
 fi
-warn "rollback to $restored_version is also unhealthy; inspect: journalctl -u $COMPANION_UNIT -u $RELAY_UNIT"
+warn "rollback to $restored_version is also unhealthy; inspect: journalctl -u $COMPANION_UNIT -u $RELAY_UNIT -u $PANEL_UNIT"
 exit 3

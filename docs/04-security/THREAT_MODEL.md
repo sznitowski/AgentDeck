@@ -9,6 +9,7 @@
 5. **Companion-to-Relay Ingestion Secrets**: Shared pre-shared keys (PSK) between Server Companions and Push Relay.
 6. **Remote Infrastructure & Code**: Managed Linux server environments, git repositories, project working directories, and production services.
 7. **Session Data & Privacy**: Terminal streams, agent prompt interactions, merge conflict diffs, process tables, and lock-screen notification alerts.
+8. **Panel Configuration & Owner Access**: `panel.db` and its backups (server and project configuration, the owner's scrypt password hash, SHA-256 hashes of session and device tokens, device revocations). No SSH credentials.
 
 ---
 
@@ -37,6 +38,12 @@
 | **Accidental Production Destruction** | High | Persistent red `PRODUCTION` banners on production environments. Destructive operations (file delete, process kill, service restart, agent termination) require affirmative dialog confirmation showing exact unabbreviated target paths. | User can intentionally confirm destructive actions. |
 | **Stale Push State Desynchronization** | Medium | Push notification acts strictly as an ephemeral wake-up signal. Tapping a notification opens AgentDeck and triggers canonical catch-up synchronization with Server Companion journal (`events.jsonl`). | Delay between push display and mobile network reconnection. |
 | **Companion Daemon Starvation / Loop** | Low | Single-instance lock via `fcntl.flock`. Non-blocking outbox queue with exponential backoff retry. Read-only observation never writes to managed repositories. | Host-level resource exhaustion if host is severely degraded. |
+| **Panel Login Brute Force / Lockout** | Medium | scrypt owner password (≥12 chars), global failure limiter (10/min → 429), sessions hashed server-side, `SameSite=Strict` cookie and CSRF header + same-origin check. Deployed behind a tailnet-only Caddy rule (ADR-023): Internet clients get 404 before reaching the panel. | A device inside the owner's tailnet (or a compromised Tailscale account) can still try passwords and delay the owner's login through the global limiter. |
+| **Pairing Code / Device Token Theft** | Medium | Code is one-time, 10-minute, 80-bit and stored as a hash; device tokens are hashed, read-only (snapshot) and revocable from the panel; the phone keeps the token in the Keychain. | A stolen token reads server/project configuration (no credentials) until revoked. |
+| **Restore Reviving Revoked Devices** | Medium | `panel-restore.sh` carries every revocation from the live database into the restored copy (also with a leftover rollback journal, applied to a private copy), deletes owner sessions and unused pairing codes, and keeps the replaced database root-only. Tested in the lab with a device revoked after the backup, with and without a leftover journal. | If the live database is unreadable, revocations made after the backup cannot be carried over; the script warns and the owner must revoke again. Devices paired after the backup must pair again. |
+| **Panel Backup Leak** | Low | Backups are root-only (0600 in a 0700 directory) and hold only hashes: device and session tokens are 256-bit random values stored as SHA-256; the owner password is a scrypt hash. Off-host copies are a manual, documented step. | A leaked backup reveals server/project configuration and allows offline guessing of the owner password (slowed by scrypt and the 12-character minimum): change the password if a copy leaks. |
+| **Tailnet Dependency / Exposure** | Low | The panel is reachable only through Tailscale; the relay and the Companion do not depend on it. Owner login and device tokens are still required inside the tailnet. | A Tailscale outage blocks the panel (local profiles keep working). Machine and tailnet names appear in public Certificate Transparency logs. |
+| **Malicious Panel Snapshot** | Medium | Strict parsing (ids, ports, absolute paths, lengths, control characters, references); the user reviews the plan before applying; device-only data (credentials, host trust, tmux, agents) is never changed by sync. | A compromised panel can rename or repoint records; connecting still requires fingerprint approval for a new host. |
 
 ---
 

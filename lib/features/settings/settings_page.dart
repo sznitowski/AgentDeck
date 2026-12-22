@@ -9,6 +9,8 @@ import '../notifications/domain/push_notification_service.dart';
 import '../notifications/domain/push_relay_client.dart';
 import '../notifications/domain/relay_config_repository.dart';
 import '../notifications/presentation/notification_settings_page.dart';
+import '../panel_sync/application/panel_sync_service.dart';
+import '../panel_sync/presentation/panel_sync_page.dart';
 
 /// Settings hub. Services are injected by the app shell (the same instances the
 /// bootstrap composed); nothing is created here.
@@ -22,6 +24,7 @@ class SettingsPage extends StatelessWidget {
     this.pushRegistrations,
     this.relayConfig,
     this.pushRegistration,
+    this.panelSync,
   });
 
   final PushNotificationService? pushService;
@@ -31,6 +34,7 @@ class SettingsPage extends StatelessWidget {
   final PushRegistrationRepository? pushRegistrations;
   final RelayConfigRepository? relayConfig;
   final PushRegistrationService? pushRegistration;
+  final PanelSyncService? panelSync;
 
   bool get _notificationsAvailable =>
       pushService != null &&
@@ -62,21 +66,39 @@ class SettingsPage extends StatelessWidget {
     return PageFrame(
       title: 'Settings',
       subtitle: 'Security and connection preferences',
-      child: Card(
-        child: ListTile(
-          key: const Key('settings-push-notifications'),
-          leading: const Icon(Icons.notifications_active_outlined),
-          title: const Text('Push Notifications'),
-          subtitle: Text(_notificationsAvailable
-              ? 'Relay URL, pairing, alerts and lock-screen privacy'
-              : 'Unavailable: app services are not initialized'),
-          trailing: const Icon(Icons.chevron_right),
-          enabled: _notificationsAvailable,
-          onTap: _notificationsAvailable
-              ? () => _openNotificationSettings(context)
-              : null,
+      child: Column(children: [
+        Card(
+          child: ListTile(
+            key: const Key('settings-panel-sync'),
+            leading: const Icon(Icons.cloud_sync_outlined),
+            title: const Text('Panel web'),
+            subtitle: Text(panelSync != null
+                ? 'Importá servidores y proyectos preparados en tu panel'
+                : 'Unavailable: app services are not initialized'),
+            trailing: const Icon(Icons.chevron_right),
+            enabled: panelSync != null,
+            onTap: panelSync == null
+                ? null
+                : () => Navigator.of(context).push(MaterialPageRoute<void>(
+                    builder: (_) => PanelSyncPage(service: panelSync!))),
+          ),
         ),
-      ),
+        Card(
+          child: ListTile(
+            key: const Key('settings-push-notifications'),
+            leading: const Icon(Icons.notifications_active_outlined),
+            title: const Text('Push Notifications'),
+            subtitle: Text(_notificationsAvailable
+                ? 'Relay URL, pairing, alerts and lock-screen privacy'
+                : 'Unavailable: app services are not initialized'),
+            trailing: const Icon(Icons.chevron_right),
+            enabled: _notificationsAvailable,
+            onTap: _notificationsAvailable
+                ? () => _openNotificationSettings(context)
+                : null,
+          ),
+        ),
+      ]),
     );
   }
 }

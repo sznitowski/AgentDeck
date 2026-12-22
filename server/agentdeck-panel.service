@@ -1,0 +1,50 @@
+[Unit]
+# Private web panel (stage H4, ADR-022/023). Listens on 127.0.0.1 only; Caddy
+# terminates TLS and only lets loopback and the owner's network through.
+Description=AgentDeck web panel (loopback only, TLS terminated by Caddy)
+Documentation=file:///opt/agentdeck/current/deploy/vps/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=agentdeck-panel
+Group=agentdeck-panel
+Environment=PYTHONUNBUFFERED=1
+# --production: __Host- Secure cookie and HSTS. The panel refuses to start
+# (exit 2) without an owner password or with a non-loopback bind; such a
+# configuration error is not retried.
+ExecStart=/usr/local/bin/agentdeck-panel serve --db /var/lib/agentdeck/panel/panel.db --host 127.0.0.1 --port 8790 --production
+Restart=on-failure
+RestartSec=5s
+RestartPreventExitStatus=2
+UMask=0077
+
+# SQLite database: /var/lib/agentdeck/panel/panel.db (only writable path).
+StateDirectory=agentdeck/panel
+StateDirectoryMode=0700
+
+# Security hardening (the panel needs no access to user homes, /tmp or devices)
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+
+# Resource limits (scrypt at login needs ~16 MB)
+LimitNOFILE=1024
+MemoryMax=192M
+CPUQuota=25%
+
+[Install]
+WantedBy=multi-user.target

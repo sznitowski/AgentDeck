@@ -24,6 +24,10 @@ import '../features/notifications/domain/remote_companion_client.dart';
 import '../features/notifications/infrastructure/file_companion_cursor_repository.dart';
 import '../features/notifications/infrastructure/file_event_repository.dart';
 import '../features/notifications/infrastructure/ssh_companion_client.dart';
+import '../features/panel_sync/application/panel_sync_service.dart';
+import '../features/panel_sync/domain/panel_sync_repositories.dart';
+import '../features/panel_sync/infrastructure/file_panel_sync_repositories.dart';
+import '../features/panel_sync/infrastructure/http_panel_client.dart';
 import '../features/projects/domain/project_profile_repository.dart';
 import '../features/projects/infrastructure/file_project_profile_repository.dart';
 import '../features/servers/domain/server_profile_repository.dart';
@@ -62,6 +66,7 @@ class AgentDeckServices {
     required this.pushRelayPairing,
     required this.relayConfig,
     required this.pushRegistration,
+    required this.panelSync,
   });
 
   final ServerProfileRepository profiles;
@@ -83,6 +88,7 @@ class AgentDeckServices {
   final PushRelayPairingService pushRelayPairing;
   final RelayConfigRepository relayConfig;
   final PushRegistrationService pushRegistration;
+  final PanelSyncService panelSync;
 
   static Future<AgentDeckServices> bootstrap({
     Directory? directory,
@@ -91,6 +97,7 @@ class AgentDeckServices {
     PushNotificationService? pushNotificationService,
     PushRelayClient? pushRelay,
     RelayConfigRepository? relayConfigRepository,
+    PanelClient? panelClient,
     ServerProfileRepository? serverProfileRepository,
     ProjectProfileRepository? projectProfileRepository,
     KnownHostRepository? knownHostRepository,
@@ -125,6 +132,10 @@ class AgentDeckServices {
     final relayConfig = relayConfigRepository ??
         FileRelayConfigRepository(JsonFileStore(File(
             '${root.path}${Platform.pathSeparator}agentdeck_push_relay_config.json')));
+    final panelLinks = FilePanelLinkRepository(JsonFileStore(File(
+        '${root.path}${Platform.pathSeparator}agentdeck_panel_links.json')));
+    final panelConnections = FilePanelConnectionRepository(JsonFileStore(File(
+        '${root.path}${Platform.pathSeparator}agentdeck_panel_connection.json')));
     final credentials = PlatformSecureCredentialStore(secretBackend ??
         const FlutterSecureStorageBackend(FlutterSecureStorage(
           iOptions: IOSOptions(
@@ -143,6 +154,8 @@ class AgentDeckServices {
     await companionCursors.getLastSequence('__check__');
     await installationIdentity.getIdentity();
     await relayConfig.readCheck();
+    await panelLinks.readCheck();
+    await panelConnections.readCheck();
 
     final connection = SshConnectionService(
       credentials: credentials,
@@ -201,6 +214,14 @@ class AgentDeckServices {
         identity: installationIdentity,
         relayConfig: relayConfig,
         registrations: pushRegistrations,
+      ),
+      panelSync: PanelSyncService(
+        client: panelClient ?? const HttpPanelClient(),
+        credentials: credentials,
+        connections: panelConnections,
+        links: panelLinks,
+        servers: profiles,
+        projects: projects,
       ),
     );
   }

@@ -35,6 +35,7 @@ class ProjectProfile {
     required this.environment,
     required this.executionPolicy,
     this.repository,
+    this.branch,
     this.runtime,
     this.preferredAgentId,
     this.capabilities = const {},
@@ -45,6 +46,10 @@ class ProjectProfile {
   final String serverId;
   final String workingDirectory;
   final String? repository;
+
+  /// Working branch agreed for this project (informational; never checked out
+  /// automatically).
+  final String? branch;
   final Environment environment;
   final String? runtime;
   final String? preferredAgentId;
@@ -68,3 +73,13 @@ class ExecutionPolicy {
     return PolicyDecision.allowed;
   }
 }
+
+/// Display name for a preferred agent id. This only names the preference; it
+/// says nothing about whether the agent is installed on the server.
+String preferredAgentLabel(String id) => switch (id) {
+      'claude' => 'Claude Code',
+      'codex' => 'Codex',
+      'opencode' => 'OpenCode',
+      'antigravity' => 'Antigravity',
+      _ => id,
+    };

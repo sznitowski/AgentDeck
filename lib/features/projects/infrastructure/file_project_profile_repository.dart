@@ -50,6 +50,7 @@ class FileProjectProfileRepository implements ProjectProfileRepository {
         'workingDirectory': p.workingDirectory,
         'environment': p.environment.name,
         'repository': p.repository,
+        'branch': p.branch,
         'runtime': p.runtime,
         'preferredAgentId': p.preferredAgentId,
         'capabilities': p.capabilities.toList(),
@@ -65,6 +66,7 @@ class FileProjectProfileRepository implements ProjectProfileRepository {
             environment:
                 Environment.values.byName(row['environment'] as String)),
         repository: row['repository'] as String?,
+        branch: row['branch'] as String?,
         runtime: row['runtime'] as String?,
         preferredAgentId: row['preferredAgentId'] as String?,
         capabilities: (row['capabilities'] as List<dynamic>?)

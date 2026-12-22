@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Idempotent host provisioning for AgentDeck Companion + Push Relay + Caddy.
-# Run as root from an extracted release (or a checkout):
+# Idempotent host provisioning for AgentDeck Companion + Push Relay + Caddy,
+# and optionally the private web panel. Run as root from an extracted release
+# (or a checkout):
 #
 #   sudo deploy/vps/provision.sh --dev-user alice --relay-domain relay.example.com
+#   sudo deploy/vps/provision.sh --dev-user alice --relay-domain relay.example.com \
+#        --panel-domain vps.tailnet-name.ts.net          # adds the panel
 #
 # Options:
 #   --dev-user NAME       existing Linux user that runs tmux/agents (required)
@@ -14,6 +17,15 @@
 #                         script (it is backed up). Without it such a file is refused.
 #   --firewall            configure ufw: deny incoming except 22, 80, 443 (opt-in)
 #   --skip-packages       do not run apt-get (all tools must already be installed)
+#   --panel-domain FQDN   enable the web panel on its own HTTPS name (must differ
+#                         from the relay's). Kept on later runs unless --no-panel.
+#   --panel-allow NETS    who reaches the panel besides loopback: "tailscale"
+#                         (default: 100.64.0.0/10, fd7a:115c:a1e0::/48) or a
+#                         comma-separated CIDR list. Everyone else gets 404.
+#   --panel-password-stdin  read the first owner password from stdin (labs and
+#                         automation); otherwise it is asked with a hidden prompt.
+#                         Only needed while the panel has no owner password.
+#   --no-panel            disable the panel (units stopped; data and backups kept)
 #
 # Re-running is safe: existing configs and secrets are kept, permissions are
 # re-applied, units/tooling/Caddyfile are refreshed. No secret is ever printed.
@@ -23,6 +35,7 @@ SRC_ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 . "$SRC_ROOT/deploy/vps/lib.sh"
 
 dev_user="" relay_domain="" tls_mode="acme" server_id="" use_caddy=1 firewall=0 skip_packages=0 replace_caddyfile=0
+panel_domain_arg="" panel_allow_arg="" panel_password_stdin=0 no_panel=0
 CADDYFILE=/etc/caddy/Caddyfile
 CADDY_MARKER="# Managed by AgentDeck deploy/vps/provision.sh; manual edits are overwritten."
 while [ $# -gt 0 ]; do
@@ -35,6 +48,10 @@ while [ $# -gt 0 ]; do
     --replace-caddyfile) replace_caddyfile=1 ;;
     --firewall) firewall=1 ;;
     --skip-packages) skip_packages=1 ;;
+    --panel-domain) panel_domain_arg=${2:-}; shift ;;
+    --panel-allow) panel_allow_arg=${2:-}; shift ;;
+    --panel-password-stdin) panel_password_stdin=1 ;;
+    --no-panel) no_panel=1 ;;
     *) die "unknown option: $1" ;;
   esac
   shift
@@ -51,6 +68,61 @@ if [ "$use_caddy" -eq 1 ]; then
   valid_domain "$relay_domain" || die "--relay-domain is required with Caddy"
 fi
 dev_group=$(id -gn "$dev_user")
+
+# Panel networks for the Caddy matcher: "tailscale" or a comma-separated CIDR list.
+panel_ranges_for() {
+  local spec=$1 item items=() out=()
+  if [ "$spec" = tailscale ]; then echo "$TAILSCALE_RANGES"; return 0; fi
+  IFS=',' read -r -a items <<< "$spec"
+  [ "${#items[@]}" -gt 0 ] || return 1
+  for item in "${items[@]}"; do
+    [[ "$item" =~ ^[0-9A-Fa-f:.]+/[0-9]{1,3}$ ]] || return 1
+    out+=("$item")
+  done
+  echo "${out[*]}"
+}
+
+# The panel setting is kept between runs unless --panel-domain or --no-panel changes it.
+existing_panel_domain="" existing_panel_allow=""
+if [ -r "$DEPLOY_ENV" ]; then
+  existing_panel_domain=$(sed -n 's/^PANEL_DOMAIN=//p' "$DEPLOY_ENV" | tail -n1)
+  existing_panel_allow=$(sed -n 's/^PANEL_ALLOW=//p' "$DEPLOY_ENV" | tail -n1)
+fi
+[ "$no_panel" -eq 0 ] || [ -z "$panel_domain_arg" ] || die "--panel-domain and --no-panel exclude each other"
+panel_domain=$panel_domain_arg
+if [ -z "$panel_domain" ] && [ "$no_panel" -eq 0 ]; then panel_domain=$existing_panel_domain; fi
+panel_allow=${panel_allow_arg:-${existing_panel_allow:-tailscale}}
+panel_ranges=""
+panel_password=""
+if [ -n "$panel_domain" ]; then
+  valid_domain "$panel_domain" || die "invalid --panel-domain"
+  [ "$use_caddy" -eq 1 ] || die "the panel needs the Caddy site managed by this script (drop --no-caddy)"
+  [ "$panel_domain" != "$relay_domain" ] || die "--panel-domain must differ from --relay-domain (separate origins)"
+  panel_ranges=$(panel_ranges_for "$panel_allow") || die "invalid --panel-allow: use tailscale or a comma-separated CIDR list"
+  for f in server/agentdeck-panel server/agentdeck-panel.service server/agentdeck-panel-backup.service \
+           server/agentdeck-panel-backup.timer server/caddy/panel.Caddyfile.example; do
+    [ -f "$SRC_ROOT/$f" ] || die "missing $f in $SRC_ROOT"
+  done
+  # The first owner password is collected before anything changes.
+  owner_configured=0
+  if [ -f "$PANEL_DB" ] && python3 -B "$SRC_ROOT/server/agentdeck-panel" status --db "$PANEL_DB" 2>/dev/null |
+       python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("ownerConfigured") else 1)'; then
+    owner_configured=1
+  fi
+  if [ "$owner_configured" -eq 0 ]; then
+    if [ "$panel_password_stdin" -eq 1 ]; then
+      IFS= read -r panel_password || true
+    elif [ -t 0 ]; then
+      read -rsp "Panel owner password (at least 12 characters): " panel_password; echo
+      read -rsp "Repeat it: " panel_password_again; echo
+      [ "$panel_password" = "$panel_password_again" ] || die "the passwords do not match; nothing was changed"
+      unset panel_password_again
+    else
+      die "the panel has no owner password yet: run provision.sh in a terminal or pass --panel-password-stdin"
+    fi
+    [ "${#panel_password}" -ge 12 ] || die "the panel password needs at least 12 characters; nothing was changed"
+  fi
+fi
 
 # Never overwrite a Caddyfile this script did not write (it may serve other sites).
 # Checked before any change is made to the host. The Ubuntu/Debian package's
@@ -89,7 +161,8 @@ fi
 
 # 3. Directories and tooling ----------------------------------------------------
 install -d -m 0755 -o root -g root "$CONFIG_DIR" "$AGENTDECK_ROOT" "$RELEASES_DIR" "$TOOLING_DIR"
-for f in lib.sh install-release.sh rollback.sh healthcheck.sh build-release.sh configure-apns.sh receive-signed-release.sh; do
+for f in lib.sh install-release.sh rollback.sh healthcheck.sh build-release.sh configure-apns.sh receive-signed-release.sh \
+         panel-backup.sh panel-restore.sh panel-set-password.sh; do
   install -m 0755 -o root -g root "$SRC_ROOT/deploy/vps/$f" "$TOOLING_DIR/$f"
 done
 install -m 0644 -o root -g root "$SRC_ROOT/deploy/vps/README.md" "$TOOLING_DIR/README.md" 2>/dev/null || true
@@ -102,7 +175,34 @@ if [ -f /etc/systemd/system/agentdeck-companion.service ]; then
 fi
 install -m 0644 -o root -g root "$SRC_ROOT/server/agentdeck-companion@.service" /etc/systemd/system/
 install -m 0644 -o root -g root "$SRC_ROOT/server/agentdeck-push-relay.service" /etc/systemd/system/
+if [ -n "$panel_domain" ]; then
+  for f in agentdeck-panel.service agentdeck-panel-backup.service agentdeck-panel-backup.timer; do
+    install -m 0644 -o root -g root "$SRC_ROOT/server/$f" /etc/systemd/system/
+  done
+fi
 systemctl daemon-reload
+if [ -z "$panel_domain" ] && systemctl is-enabled --quiet "$PANEL_UNIT" 2>/dev/null; then
+  log "disabling the panel (its database and backups are kept)"
+  systemctl disable --now "$PANEL_UNIT" "$PANEL_BACKUP_TIMER" >/dev/null 2>&1 || true
+fi
+
+# 4b. Panel user, database and backups ---------------------------------------------
+if [ -n "$panel_domain" ]; then
+  if ! id -u "$PANEL_USER" >/dev/null 2>&1; then
+    log "creating system user $PANEL_USER"
+    useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$PANEL_USER"
+  fi
+  install -d -m 0755 -o root -g root /var/lib/agentdeck
+  install -d -m 0700 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_STATE_DIR"
+  install -d -m 0700 -o root -g root /var/backups/agentdeck "$PANEL_BACKUP_DIR"
+  if [ -n "$panel_password" ]; then
+    log "setting the panel owner password"
+    (umask 077; printf '%s\n' "$panel_password" |
+      python3 -B "$SRC_ROOT/server/agentdeck-panel" set-password --db "$PANEL_DB" --password-stdin >/dev/null)
+  fi
+  unset panel_password
+  fix_panel_db_permissions
+fi
 
 # 5. Configs (created once; secrets generated on this host, never printed) ------
 have_c=0 have_r=0
@@ -162,6 +262,8 @@ tmp_env=$(mktemp)
   echo "SERVER_ID=$server_id"
   echo "RELAY_DOMAIN=$([ "$use_caddy" -eq 1 ] && echo "$relay_domain")"
   echo "TLS_MODE=$tls_mode"
+  echo "PANEL_DOMAIN=$panel_domain"
+  echo "PANEL_ALLOW=$([ -n "$panel_domain" ] && echo "$panel_allow")"
 } > "$tmp_env"
 install -m 0644 -o root -g root "$tmp_env" "$DEPLOY_ENV"
 rm -f "$tmp_env"
@@ -175,7 +277,15 @@ if [ "$use_caddy" -eq 1 ]; then
       printf '# Lab/internal TLS: certificates from the Caddy local CA (not trusted system-wide).\n{\n\tlocal_certs\n\tskip_install_trust\n}\n\n'
     fi
     sed "s/relay\.example\.com/$relay_domain/g" "$SRC_ROOT/server/caddy/Caddyfile.example"
+    if [ -n "$panel_domain" ]; then
+      printf '\n'
+      sed -e "s/panel\.example\.com/$panel_domain/g" \
+          -e "s|::1/128 $TAILSCALE_RANGES\$|::1/128 $panel_ranges|" "$SRC_ROOT/server/caddy/panel.Caddyfile.example"
+    fi
   } > "$caddyfile_new"
+  if [ -n "$panel_domain" ] && ! grep -qF "remote_ip 127.0.0.1/32 ::1/128 $panel_ranges" "$caddyfile_new"; then
+    rm -f "$caddyfile_new"; die "could not render the panel access rule"
+  fi
   caddy validate --adapter caddyfile --config "$caddyfile_new" >/dev/null 2>&1 ||
     { caddy validate --adapter caddyfile --config "$caddyfile_new" || true; rm -f "$caddyfile_new"; die "Caddyfile does not validate"; }
   install -d -m 0755 /etc/caddy
@@ -200,9 +310,22 @@ fi
 
 # 9. Enable services (they start with the first install-release.sh) --------------
 systemctl enable "$RELAY_UNIT" "agentdeck-companion@${dev_user}.service" >/dev/null
+if [ -n "$panel_domain" ]; then
+  systemctl enable "$PANEL_UNIT" >/dev/null
+  systemctl enable --now "$PANEL_BACKUP_TIMER" >/dev/null
+fi
 if [ -e "$CURRENT_LINK" ]; then
   log "a release is installed; restarting services with refreshed units"
   systemctl restart "$RELAY_UNIT" "agentdeck-companion@${dev_user}.service"
+  if [ -n "$panel_domain" ]; then
+    if [ -f "$CURRENT_LINK/server/agentdeck-panel" ]; then
+      ln -sfn "$CURRENT_LINK/server/agentdeck-panel" "$PANEL_CLI"
+      systemctl reset-failed "$PANEL_UNIT" >/dev/null 2>&1 || true
+      systemctl restart "$PANEL_UNIT"
+    else
+      warn "the installed release has no panel; it starts with the next install-release.sh"
+    fi
+  fi
 fi
-log "provisioned: dev user=$dev_user, server id=$server_id, caddy=$([ "$use_caddy" -eq 1 ] && echo "$relay_domain ($tls_mode)" || echo off)"
+log "provisioned: dev user=$dev_user, server id=$server_id, caddy=$([ "$use_caddy" -eq 1 ] && echo "$relay_domain ($tls_mode)" || echo off), panel=$([ -n "$panel_domain" ] && echo "$panel_domain (allow: $panel_allow)" || echo off)"
 log "next: sudo $TOOLING_DIR/install-release.sh <agentdeck-server-VERSION.tar.gz>"

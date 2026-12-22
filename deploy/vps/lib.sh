@@ -16,6 +16,17 @@ RELAY_USER=agentdeck-relay
 RELAY_UNIT=agentdeck-push-relay.service
 RELAY_PORT=8443
 CADDY_LOCAL_CA=/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt
+# Optional web panel (stage H4): enabled when deploy.env has a PANEL_DOMAIN.
+PANEL_USER=agentdeck-panel
+PANEL_UNIT=agentdeck-panel.service
+PANEL_BACKUP_UNIT=agentdeck-panel-backup.service
+PANEL_BACKUP_TIMER=agentdeck-panel-backup.timer
+PANEL_PORT=8790
+PANEL_STATE_DIR=/var/lib/agentdeck/panel
+PANEL_DB=$PANEL_STATE_DIR/panel.db
+PANEL_BACKUP_DIR=/var/backups/agentdeck/panel
+PANEL_CLI=/usr/local/bin/agentdeck-panel
+TAILSCALE_RANGES="100.64.0.0/10 fd7a:115c:a1e0::/48"
 
 log() { printf '[agentdeck] %s\n' "$*"; }
 warn() { printf '[agentdeck] WARNING: %s\n' "$*" >&2; }
@@ -36,6 +47,26 @@ load_deploy_env() {
   . "$DEPLOY_ENV"
   valid_username "${DEV_USER:-}" || die "invalid DEV_USER in $DEPLOY_ENV"
   COMPANION_UNIT="agentdeck-companion@${DEV_USER}.service"
+  # Hosts provisioned before the panel existed have no PANEL_* lines.
+  PANEL_DOMAIN=${PANEL_DOMAIN:-}
+  PANEL_ALLOW=${PANEL_ALLOW:-}
+  if [ -n "$PANEL_DOMAIN" ]; then valid_domain "$PANEL_DOMAIN" || die "invalid PANEL_DOMAIN in $DEPLOY_ENV"; fi
+}
+
+panel_enabled() { [ -n "${PANEL_DOMAIN:-}" ]; }
+
+# Units that install/rollback restart and the health check requires.
+service_units() {
+  printf '%s\n' "$RELAY_UNIT" "$COMPANION_UNIT"
+  if panel_enabled; then printf '%s\n' "$PANEL_UNIT"; fi
+}
+
+# Makes the panel database private to the panel user (after root wrote it).
+fix_panel_db_permissions() {
+  local f
+  for f in "$PANEL_DB" "$PANEL_DB-journal"; do
+    if [ -e "$f" ]; then chown "$PANEL_USER:$PANEL_USER" "$f"; chmod 0600 "$f"; fi
+  done
 }
 
 # Atomically points $CURRENT_LINK at a release directory.
@@ -44,12 +75,14 @@ switch_current() {
   mv -Tf "$CURRENT_LINK.new" "$CURRENT_LINK"
 }
 
-# Restarts both units, always attempting each one, and returns non-zero if any
-# restart failed (each failure is reported by unit name). Callers must check the
-# result explicitly: it is often called inside `if`, where `set -e` is off.
+# Restarts every service unit (relay, companion and, when enabled, the panel),
+# always attempting each one, and returns non-zero if any restart failed (each
+# failure is reported by unit name). Callers must check the result explicitly:
+# it is often called inside `if`, where `set -e` is off.
 restart_services() {
-  local unit rc=0
-  for unit in "$RELAY_UNIT" "$COMPANION_UNIT"; do
+  local unit rc=0 units=()
+  mapfile -t units < <(service_units)
+  for unit in "${units[@]}"; do
     # A unit that failed repeatedly may sit in start-limit-hit; clear it so a
     # rollback restart is not refused for that reason.
     systemctl reset-failed "$unit" >/dev/null 2>&1 || true

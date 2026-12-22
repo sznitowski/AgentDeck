@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "servers": [
+    {
+      "key": "lab",
+      "name": "VPS de laboratorio",
+      "host": "lab.example.com",
+      "port": 22,
+      "username": "dev",
+      "environment": "development",
+      "authMethod": "privateKey"
+    }
+  ],
+  "projects": [
+    {
+      "server": "lab",
+      "name": "API",
+      "path": "/home/dev/api",
+      "repositoryUrl": "https://github.com/example/api.git",
+      "branch": "main",
+      "preferredAgent": "claude"
+    },
+    {
+      "server": "lab",
+      "name": "Sitio",
+      "path": "/home/dev/sitio",
+      "repositoryUrl": "git@github.com:example/sitio.git",
+      "branch": "develop",
+      "preferredAgent": "codex"
+    }
+  ]
+}

@@ -31,5 +31,5 @@ if restart_services && "$HERE/healthcheck.sh" --wait 30; then
   warn "restored $(basename "$cur"); rollback not performed"
   exit 2
 fi
-warn "could not restore $(basename "$cur"); inspect: journalctl -u $COMPANION_UNIT -u $RELAY_UNIT"
+warn "could not restore $(basename "$cur"); inspect: journalctl -u $COMPANION_UNIT -u $RELAY_UNIT -u $PANEL_UNIT"
 exit 3

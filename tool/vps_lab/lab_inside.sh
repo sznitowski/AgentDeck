@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# H1.2 VPS lab. Runs as root INSIDE a disposable container whose PID 1 is systemd.
+# H1.2/H2/H4 VPS lab. Runs as root INSIDE a disposable container whose PID 1 is systemd.
 # Driven by tool/vps_systemd_lab_docker.ps1; never run it on a real host.
 set -uo pipefail
 [ -f /.dockerenv ] || { echo "refusing to run outside the lab container" >&2; exit 99; }
@@ -143,8 +143,10 @@ sums2=$(sha256sum /etc/agentdeck/*.json /etc/caddy/Caddyfile | sha256sum)
 expect "second run kept configs/secrets byte-identical" test "$sums1" = "$sums2"
 expect "companion config root:$DEV 0640" test "$(stat -c '%U:%G %a' /etc/agentdeck/agentdeck-companion.json)" = "root:$DEV 640"
 expect "relay config agentdeck-relay 0600" test "$(stat -c '%U:%G %a' /etc/agentdeck/push-relay.json)" = "agentdeck-relay:agentdeck-relay 600"
-expect "deploy.env holds only DEV_USER, SERVER_ID, RELAY_DOMAIN, TLS_MODE" \
-  test "$(grep -v '^#' /etc/agentdeck/deploy.env | cut -d= -f1 | sort | tr '\n' ' ')" = "DEV_USER RELAY_DOMAIN SERVER_ID TLS_MODE "
+expect "deploy.env holds only DEV_USER, SERVER_ID, RELAY_DOMAIN, TLS_MODE, PANEL_DOMAIN, PANEL_ALLOW" \
+  test "$(grep -v '^#' /etc/agentdeck/deploy.env | cut -d= -f1 | sort | tr '\n' ' ')" = "DEV_USER PANEL_ALLOW PANEL_DOMAIN RELAY_DOMAIN SERVER_ID TLS_MODE "
+expect "panel off by default (empty PANEL_DOMAIN, no panel unit, no panel user)" \
+  bash -c "grep -qx 'PANEL_DOMAIN=' /etc/agentdeck/deploy.env && [ ! -e /etc/systemd/system/agentdeck-panel.service ] && ! id agentdeck-panel"
 expect "relay user has no login shell" test "$(getent passwd agentdeck-relay | cut -d: -f7)" = /usr/sbin/nologin
 expect "Caddyfile validated by real Caddy" caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile
 # Register the project for the companion (operator step) before first start.
@@ -174,6 +176,7 @@ U=$(id -u "$DEV"); G=$(id -g "$DEV")
 expect_fail "live service namespace: cannot write the dev home" nsenter -t "$CPID" -m -S "$U" -G "$G" -- touch /home/$DEV/probe
 expect_fail "live service namespace: cannot write /etc/agentdeck" nsenter -t "$CPID" -m -S "$U" -G "$G" -- touch /etc/agentdeck/probe
 expect "live service namespace: can write its journal dir" nsenter -t "$CPID" -m -S "$U" -G "$G" -- sh -c "touch /var/lib/agentdeck/companion/probe && rm /var/lib/agentdeck/companion/probe"
+expect "without the panel the health check does not mention it" bash -c "$TOOLING/healthcheck.sh > /tmp/h.out && ! grep -qi panel /tmp/h.out"
 
 # ---------------------------------------------------------------------------
 scenario F "The service observer detects the dev user's session"
@@ -440,8 +443,243 @@ pkill -f fake_apns.py || true
 pkill -f apns.Caddyfile || true
 expect "everything healthy after scenario N" $TOOLING/healthcheck.sh --wait 20
 
+# ---------------------------------------------------------------------------
+# H4: private web panel. Simulated clients: a Tailscale address (inside
+# 100.64.0.0/10) and an Internet address (TEST-NET-3), both added to lo so
+# curl can connect FROM them to Caddy on this host.
+PANEL=panel.lab.test
+PANEL_PW=lab-panel-owner-0001
+PANEL_PW2=lab-panel-owner-0002
+PANEL_DB=/var/lib/agentdeck/panel/panel.db
+BACKUPS=/var/backups/agentdeck/panel
+CA=/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt
+TS_IP=100.101.102.103
+PUB_IP=203.0.113.10
+JAR=/root/panel.jar
+PUNIT=agentdeck-panel.service
+prov() { /root/x1/deploy/vps/provision.sh --dev-user "$DEV" --relay-domain "$DOMAIN" --tls internal --server-id srv_vpslab --skip-packages "$@" </dev/null; }
+prov_pw() { local pw=$1; shift; printf '%s\n' "$pw" | /root/x1/deploy/vps/provision.sh --dev-user "$DEV" --relay-domain "$DOMAIN" --tls internal --server-id srv_vpslab --skip-packages --panel-password-stdin "$@"; }
+# pcurl SRC ARGS...: HTTPS to the panel through Caddy, connecting from address SRC.
+pcurl() { local src=$1; shift; curl -sS --max-time 10 --cacert "$CA" --interface "$src" --resolve "$PANEL:443:$src" "$@"; }
+pcode() { pcurl "$1" -o /dev/null -w '%{http_code}' "https://$PANEL$2"; }
+codes() { echo "$(pcode "$1" /api/v1/health) $(pcode "$2" /api/v1/health)"; }
+# owner METHOD PATH [curl args]: owner API call from loopback; prints the status, body in /tmp/p.json.
+owner() {
+  local method=$1 path=$2; shift 2
+  pcurl 127.0.0.1 -o /tmp/p.json -w '%{http_code}' -b "$JAR" -c "$JAR" -X "$method" \
+    -H "Origin: https://$PANEL" -H 'X-AgentDeck-Panel: 1' -H 'Content-Type: application/json' "$@" "https://$PANEL$path"
+}
+jget() { python3 -c 'import json,sys; d=json.load(open("/tmp/p.json")); print(eval(sys.argv[1]))' "$1"; }
+# device_sync TOKEN [SRC]: status of the device snapshot call; body in /tmp/p.json.
+device_sync() { pcurl "${2:-127.0.0.1}" -o /tmp/p.json -w '%{http_code}' -H "Authorization: Bearer $1" "https://$PANEL/api/v1/sync/snapshot"; }
+# pair NAME: new code from the owner, redeemed like the app does; prints the device token.
+pair() {
+  owner POST /api/v1/pairing-codes >/dev/null
+  jget 'd["code"]' > /tmp/pair.code
+  pcurl 127.0.0.1 -o /tmp/p.json -X POST -H 'Content-Type: application/json' \
+    -d "{\"code\":\"$(cat /tmp/pair.code)\",\"deviceName\":\"$1\",\"platform\":\"ios\"}" "https://$PANEL/api/v1/devices/pair"
+  jget 'd.get("deviceToken", "")'
+}
+panel_counts() { /usr/local/bin/agentdeck-panel status --db "${1:-$PANEL_DB}" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["servers"], d["projects"], d["devices"], d["revokedDevices"])'; }
+# Caddy reloads asynchronously: retry a status check for a few seconds.
+eventually() { local want=$1; shift; for _ in $(seq 1 20); do [ "$("$@")" = "$want" ] && return 0; sleep 0.5; done; return 1; }
+
+scenario O "Enable the panel on the running deployment: first start, owner password, access rule"
+ip addr add "$TS_IP/32" dev lo
+ip addr add "$PUB_IP/32" dev lo
+CADDY_SUM=$(sha256sum /etc/caddy/Caddyfile | cut -d' ' -f1)
+expect_fail "no terminal and no --panel-password-stdin: refused before any change" prov --panel-domain "$PANEL"
+expect_fail "owner password shorter than 12 characters: refused" prov_pw short-pw --panel-domain "$PANEL"
+expect_fail "panel name equal to the relay name: refused" prov_pw "$PANEL_PW" --panel-domain "$DOMAIN"
+expect_fail "--panel-allow that is not tailscale or CIDRs: refused" prov_pw "$PANEL_PW" --panel-domain "$PANEL" --panel-allow everyone
+expect "the refusals changed nothing (no panel user or data, Caddyfile byte-identical)" \
+  bash -c "! id agentdeck-panel && [ ! -e /var/lib/agentdeck/panel ] && [ \"\$(sha256sum /etc/caddy/Caddyfile | cut -d' ' -f1)\" = '$CADDY_SUM' ]"
+expect "provision --panel-domain $PANEL (owner password from stdin, default access: tailscale)" prov_pw "$PANEL_PW" --panel-domain "$PANEL"
+cp /tmp/lab.out /tmp/prov-panel.out
+expect "provisioning output never shows the password" bash -c "! grep -qF '$PANEL_PW' /tmp/prov-panel.out"
+expect "database agentdeck-panel 0600 inside agentdeck-panel 0700" \
+  bash -c "[ \"\$(stat -c '%U %a' $PANEL_DB)\" = 'agentdeck-panel 600' ] && [ \"\$(stat -c '%U %a' /var/lib/agentdeck/panel)\" = 'agentdeck-panel 700' ]"
+expect "backups root 0700 and the daily backup timer is active" bash -c "[ \"\$(stat -c '%U %a' $BACKUPS)\" = 'root 700' ] && systemctl is-active --quiet agentdeck-panel-backup.timer"
+props=$(systemctl show "$PUNIT" -p ProtectSystem -p ProtectHome -p PrivateTmp -p NoNewPrivileges -p UMask | tr '\n' ' ')
+echo "        $PUNIT: $props"
+expect "unit sandbox: ProtectSystem=strict ProtectHome=yes PrivateTmp=yes NoNewPrivileges=yes UMask=0077" \
+  bash -c "echo '$props' | grep -q 'ProtectSystem=strict' && echo '$props' | grep -q 'ProtectHome=yes' && echo '$props' | grep -q 'PrivateTmp=yes' && echo '$props' | grep -q 'NoNewPrivileges=yes' && echo '$props' | grep -q 'UMask=0077'"
+expect "health check covers the panel" bash -c "$TOOLING/healthcheck.sh --wait 20 > /tmp/h.out && grep -q 'PASS  panel /api/v1/health ok via HTTPS' /tmp/h.out"
+grep -E '^(PASS|FAIL)  .*panel' /tmp/h.out | sed 's/^/        /'
+# Type=simple: `systemctl start` returns right after the fork, while the child is
+# still root setting up the sandbox. Read the main PID once the health check passed.
+PPID0=$(main_pid "$PUNIT")
+expect "panel runs as agentdeck-panel (system user without a shell)" bash -c "[ \"\$(ps -o user= -p $PPID0 | tr -d ' ')\" = agentdeck-panel ] && [ \"\$(getent passwd agentdeck-panel | cut -d: -f7)\" = /usr/sbin/nologin ]"
+expect "8790 bound to 127.0.0.1 only" bash -c "[ \"\$(ss -Hltn 'sport = :8790' | awk '{print \$4}')\" = 127.0.0.1:8790 ]"
+IP=$(hostname -I | awk '{print $1}')
+expect_fail "panel NOT reachable on $IP:8790" curl -sS --max-time 3 "http://$IP:8790/api/v1/health"
+expect "relay and companion active, agent session untouched" \
+  bash -c "systemctl is-active --quiet $RUNIT && systemctl is-active --quiet $CUNIT && [ \"\$(runuser -l $DEV -c \"tmux display-message -p -t $SESSION '#{pane_pid}'\")\" = '$PANE_PID' ]"
+expect "tailnet client ($TS_IP) reaches the panel (200)" eventually 200 pcode "$TS_IP" /api/v1/health
+expect "Internet client ($PUB_IP) gets 404 for the API" test "$(pcode "$PUB_IP" /api/v1/health)" = 404
+expect "Internet client gets 404 for the login page" test "$(pcode "$PUB_IP" /)" = 404
+expect "the relay stays public: $PUB_IP reaches https://$DOMAIN/v1/health" \
+  bash -c "curl -sS --max-time 5 --cacert $CA --interface $PUB_IP --resolve $DOMAIN:443:$PUB_IP https://$DOMAIN/v1/health | grep -q ok"
+expect "--panel-allow 203.0.113.0/24 re-provisions" prov --panel-allow 203.0.113.0/24
+expect "now $PUB_IP gets in and $TS_IP gets 404" eventually "200 404" codes "$PUB_IP" "$TS_IP"
+expect "back to --panel-allow tailscale" prov --panel-allow tailscale
+expect "$TS_IP gets in again and $PUB_IP gets 404" eventually "200 404" codes "$TS_IP" "$PUB_IP"
+SUMS1=$(sha256sum /etc/caddy/Caddyfile /etc/agentdeck/deploy.env | sha256sum)
+expect "provision without panel options keeps the panel and asks nothing (stdin closed)" prov
+expect "Caddyfile and deploy.env byte-identical after that run" test "$(sha256sum /etc/caddy/Caddyfile /etc/agentdeck/deploy.env | sha256sum)" = "$SUMS1"
+expect "Caddyfile validated by real Caddy" caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile
+
+# ---------------------------------------------------------------------------
+scenario P "Panel over HTTPS: owner login, JSON import, pairing and device sync"
+# Type=simple: systemd reports the panel started before Python listens (up to ~2 s
+# under CPUQuota). The health check retries; requests right after a restart must wait.
+expect "the panel answers after the last provisioning restart" eventually 200 pcode 127.0.0.1 /api/v1/health
+rm -f "$JAR"
+curl -sS -D /tmp/index.headers -o /dev/null --cacert "$CA" --resolve "$PANEL:443:127.0.0.1" "https://$PANEL/"
+expect "login page sent with CSP default-src 'self' and HSTS" \
+  bash -c "tr -d '\r' < /tmp/index.headers | grep -qi \"^content-security-policy: default-src 'self'\" && tr -d '\r' < /tmp/index.headers | grep -qi '^strict-transport-security: max-age='"
+expect "owner API without a session: 401" test "$(owner GET /api/v1/servers)" = 401
+expect "wrong password: 401" test "$(owner POST /api/v1/session -d '{"password":"wrong-password-000"}')" = 401
+expect "login from another origin: 403" test "$(pcurl 127.0.0.1 -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://evil.example' \
+  -H 'X-AgentDeck-Panel: 1' -H 'Content-Type: application/json' -d "{\"password\":\"$PANEL_PW\"}" "https://$PANEL/api/v1/session")" = 403
+expect "owner login over HTTPS: 200" test "$(owner POST /api/v1/session -D /tmp/login.headers -d "{\"password\":\"$PANEL_PW\"}")" = 200
+expect "session cookie __Host-, Secure, HttpOnly, SameSite=Strict" \
+  bash -c "c=\$(tr -d '\r' < /tmp/login.headers | grep -i '^set-cookie: __Host-agentdeck_panel='); echo \"\$c\" | grep -q '; Secure' && echo \"\$c\" | grep -q HttpOnly && echo \"\$c\" | grep -q 'SameSite=Strict'"
+code=$(owner POST /api/v1/import/preview --data-binary @"$SRC/server/panel-example-import.json"); acts=$(jget '" ".join(e["action"] for e in d["servers"] + d["projects"])')
+expect "preview of the example import (HTTP $code): $acts" test "$code $acts" = "200 create create create"
+expect "import applied" test "$(owner POST /api/v1/import/apply --data-binary @"$SRC/server/panel-example-import.json")" = 200
+owner POST /api/v1/import/apply --data-binary @"$SRC/server/panel-example-import.json" >/dev/null; acts=$(jget '" ".join(e["action"] for e in d["servers"] + d["projects"])')
+expect "the same import again changes nothing: $acts" test "$acts" = "unchanged unchanged unchanged"
+TOKEN_A=$(pair "iPhone lab A")
+expect "device A paired over HTTPS" bash -c "[[ '$TOKEN_A' == add_* ]]"
+expect "the used code is refused for another device (401)" test "$(pcurl 127.0.0.1 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+  -d "{\"code\":\"$(cat /tmp/pair.code)\",\"deviceName\":\"Otro\",\"platform\":\"ios\"}" "https://$PANEL/api/v1/devices/pair")" = 401
+code=$(device_sync "$TOKEN_A"); counts=$(jget '"%d %d" % (len(d["servers"]), len(d["projects"]))')
+expect "device A syncs 1 server and 2 projects (HTTP $code)" test "$code $counts" = "200 1 2"
+expect "device A from the tailnet: 200" test "$(device_sync "$TOKEN_A" "$TS_IP")" = 200
+expect "device A from the Internet: 404 at Caddy, no data" test "$(device_sync "$TOKEN_A" "$PUB_IP")" = 404
+expect "the cookie cannot sync and the device token cannot use the owner API" \
+  bash -c "[ \"\$(curl -sS -o /dev/null -w '%{http_code}' --cacert $CA --resolve $PANEL:443:127.0.0.1 -b $JAR https://$PANEL/api/v1/sync/snapshot)\" = 401 ] && [ \"\$(curl -sS -o /dev/null -w '%{http_code}' --cacert $CA --resolve $PANEL:443:127.0.0.1 -H 'Authorization: Bearer $TOKEN_A' https://$PANEL/api/v1/servers)\" = 401 ]"
+expect "the panel journal records routes" bash -c "journalctl -u $PUNIT --no-pager | grep -q 'POST /api/v1/devices/pair'"
+expect "the panel journal never shows the password, the device token or the code" \
+  bash -c "! journalctl -u $PUNIT --no-pager | grep -qF -e '$PANEL_PW' -e '$TOKEN_A' -e '$(cat /tmp/pair.code)'"
+
+# ---------------------------------------------------------------------------
+scenario Q "Panel upgrades keep data; a crashing panel release rolls back; a release that cannot read the database is refused"
+device_sync "$TOKEN_A" >/dev/null; REV0=$(jget 'd["revision"]')
+(cd "$SRC" && deploy/vps/build-release.sh --from-worktree --version lab-v3 --out "$REL") >/dev/null
+expect "install lab-v3 exits 0" $TOOLING/install-release.sh "$REL/agentdeck-server-lab-v3.tar.gz"
+expect "pre-install backup written with the new release (root 0600)" bash -c "f=\$(ls $BACKUPS/panel-*-pre-lab-v3.db) && [ \"\$(stat -c '%U %a' \$f)\" = 'root 600' ]"
+code=$(device_sync "$TOKEN_A"); rev=$(jget 'd["revision"]')
+expect "device A syncs the same revision after the upgrade (HTTP $code, revision $rev)" test "$code $rev" = "200 $REV0"
+expect "the owner session survives the upgrade" test "$(owner GET /api/v1/overview)" = 200
+rm -rf /tmp/srcpanelbad && cp -a "$SRC" /tmp/srcpanelbad
+sed -i 's/^    def serve_forever(self) -> None:$/&\n        raise RuntimeError("lab: deliberately broken panel")/' /tmp/srcpanelbad/server/agentdeck_panel/server.py
+grep -q 'deliberately broken panel' /tmp/srcpanelbad/server/agentdeck_panel/server.py || fail "could not inject the panel fault"
+(cd /tmp/srcpanelbad && deploy/vps/build-release.sh --from-worktree --version lab-panel-bad --out "$REL") >/dev/null
+$TOOLING/install-release.sh "$REL/agentdeck-server-lab-panel-bad.tar.gz" >/tmp/install-pbad.out 2>&1; rc=$?
+grep -E 'UNHEALTHY|rolled back|FAIL  panel' /tmp/install-pbad.out | sed 's/^/        /'
+expect "crashing panel: install-release exit code 2 (rc=$rc)" test "$rc" = 2
+expect "current is lab-v3 again" test "$(current_version)" = lab-v3
+expect "panel, relay and companion healthy after the rollback" $TOOLING/healthcheck.sh --wait 20
+expect "device A still syncs" test "$(device_sync "$TOKEN_A")" = 200
+rm -rf /tmp/srcschema && cp -a "$SRC" /tmp/srcschema
+sed -i 's/^SCHEMA_VERSION = 1$/SCHEMA_VERSION = 0/' /tmp/srcschema/server/agentdeck_panel/store.py
+grep -q '^SCHEMA_VERSION = 0$' /tmp/srcschema/server/agentdeck_panel/store.py || fail "could not lower the schema version"
+(cd /tmp/srcschema && deploy/vps/build-release.sh --from-worktree --version lab-old-schema --out "$REL") >/dev/null
+PPID1=$(main_pid "$PUNIT")
+$TOOLING/install-release.sh "$REL/agentdeck-server-lab-old-schema.tar.gz" >/tmp/install-schema.out 2>&1; rc=$?
+grep -E 'esquema|ERROR' /tmp/install-schema.out | head -2 | sed 's/^/        -> /'
+expect "release that cannot read the database: refused before switching (rc=$rc)" test "$rc" = 1
+expect "current still lab-v3 and the panel was not restarted" \
+  bash -c "[ \"\$(cat /opt/agentdeck/current/VERSION)\" = lab-v3 ] && [ \"\$(systemctl show -p MainPID --value $PUNIT)\" = '$PPID1' ]"
+expect "rollback.sh to lab-v2 keeps the panel healthy" bash -c "$TOOLING/rollback.sh >/dev/null && [ \"\$(cat /opt/agentdeck/current/VERSION)\" = lab-v2 ]"
+expect "device A syncs on lab-v2" test "$(device_sync "$TOKEN_A")" = 200
+expect "rollback.sh again rolls forward to lab-v3" bash -c "$TOOLING/rollback.sh >/dev/null && [ \"\$(cat /opt/agentdeck/current/VERSION)\" = lab-v3 ]"
+expect "agent session survived every panel deploy" test "$(pane_pid)" = "$PANE_PID"
+
+# ---------------------------------------------------------------------------
+scenario R "Backup and restore with fictitious data; a revoked device never syncs again"
+expect "panel-backup.sh --label lab writes a verified copy" $TOOLING/panel-backup.sh --label lab
+BACKUP=$(ls -t $BACKUPS/panel-*-lab.db | head -1)
+expect "the backup is root 0600 and holds 1 server, 2 projects, 1 device" \
+  bash -c "[ \"\$(stat -c '%U %a' $BACKUP)\" = 'root 600' ] && [ \"\$(/usr/local/bin/agentdeck-panel status --db $BACKUP | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d[\"servers\"], d[\"projects\"], d[\"devices\"])')\" = '1 2 1' ]"
+expect "the timer's unit backs up inside its sandbox" bash -c "systemctl start agentdeck-panel-backup.service && ls $BACKUPS/panel-*-daily.db"
+owner GET /api/v1/devices >/dev/null; DEV_A=$(jget 'd["devices"][0]["id"]')
+expect "the owner revokes device A" test "$(owner DELETE "/api/v1/devices/$DEV_A")" = 200
+expect "device A can no longer sync (401)" test "$(device_sync "$TOKEN_A")" = 401
+expect "device A is refused again on a second attempt (401)" test "$(device_sync "$TOKEN_A")" = 401
+expect "the owner adds a server after the backup (201)" test "$(owner POST /api/v1/servers -d '{"name":"Temporal","host":"tmp.example.com","port":22,"username":"dev","environment":"development","authMethod":"password"}')" = 201
+TOKEN_B=$(pair "iPhone lab B")
+expect "device B, paired after the backup, syncs" test "$(device_sync "$TOKEN_B")" = 200
+expect "live database before the restore: 2 servers, 2 projects, 1 device, 1 revoked" test "$(panel_counts)" = "2 2 1 1"
+$TOOLING/panel-restore.sh "$BACKUP" >/tmp/restore.out 2>&1; rc=$?
+tail -n 3 /tmp/restore.out | sed 's/^/        /'
+expect "panel-restore.sh exit code 0 (rc=$rc)" test "$rc" = 0
+expect "restored data: 1 server, 2 projects; device A revoked, no active device" test "$(panel_counts)" = "1 2 0 1"
+expect "revoked device A is still refused after restoring an older backup (401)" test "$(device_sync "$TOKEN_A")" = 401
+expect "device B, unknown to the backup, is refused (401)" test "$(device_sync "$TOKEN_B")" = 401
+expect "the owner's session was closed (401)" test "$(owner GET /api/v1/overview)" = 401
+expect "the owner logs in again" test "$(owner POST /api/v1/session -d "{\"password\":\"$PANEL_PW\"}")" = 200
+expect "the replaced database is kept as pre-restore-*.db, root 0600, with the post-backup data" \
+  bash -c "f=\$(ls $BACKUPS/pre-restore-*.db) && [ \"\$(stat -c '%U %a' \$f)\" = 'root 600' ] && [ \"\$(/usr/local/bin/agentdeck-panel status --db \$f | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d[\"servers\"])')\" = 2 ]"
+expect "live database agentdeck-panel 0600" test "$(stat -c '%U %a' "$PANEL_DB")" = 'agentdeck-panel 600'
+expect "relay, companion and panel healthy after the restore" $TOOLING/healthcheck.sh --wait 20
+TOKEN_C=$(pair "iPhone lab A (vinculado de nuevo)")
+code=$(device_sync "$TOKEN_C"); counts=$(jget '"%d %d" % (len(d["servers"]), len(d["projects"]))')
+expect "pairing again after the restore syncs the restored data (HTTP $code: $counts)" test "$code $counts" = "200 1 2"
+PPID2=$(main_pid "$PUNIT")
+printf 'not a database\n' > /root/garbage.db
+$TOOLING/panel-restore.sh /root/garbage.db >/tmp/restore-bad.out 2>&1; rc=$?
+expect "a file that is not a panel backup is rejected (rc=$rc) and the panel keeps running" \
+  bash -c "[ $rc = 1 ] && [ \"\$(systemctl show -p MainPID --value $PUNIT)\" = '$PPID2' ]"
+expect "the live database is unchanged by the rejected restore" test "$(panel_counts)" = "1 2 1 1"
+# A crash during a write leaves a rollback journal next to the database, and
+# read-only access fails until it is rolled back. The restore must still carry
+# the revocations and never leave that journal next to the restored copy.
+expect "panel-backup.sh --label lab2 (device C active)" $TOOLING/panel-backup.sh --label lab2
+BACKUP2=$(ls -t $BACKUPS/panel-*-lab2.db | head -1)
+owner GET /api/v1/devices >/dev/null; DEV_C=$(jget 'd["devices"][0]["id"]')
+expect "the owner revokes device C after that backup" test "$(owner DELETE "/api/v1/devices/$DEV_C")" = 200
+systemctl stop "$PUNIT"
+printf 'stale journal' > "$PANEL_DB-journal"
+$TOOLING/panel-restore.sh "$BACKUP2" >/tmp/restore-journal.out 2>&1; rc=$?
+expect "restore with a leftover journal: exit 0, revocation carried, no warning (rc=$rc)" \
+  bash -c "[ $rc = 0 ] && grep -q '\"carriedRevocations\": 1' /tmp/restore-journal.out && grep -q '\"currentDatabaseReadable\": true' /tmp/restore-journal.out && ! grep -q 'NOT carried' /tmp/restore-journal.out"
+expect "the journal moved with the replaced database (root 0600); none next to the restored one" \
+  bash -c "[ ! -e $PANEL_DB-journal ] && f=\$(ls -t $BACKUPS/pre-restore-*.db-journal | head -1) && [ \"\$(stat -c '%U %a' \$f)\" = 'root 600' ]"
+expect "device C stays revoked after restoring a backup where it was active (401)" test "$(device_sync "$TOKEN_C")" = 401
+systemctl stop "$PUNIT"
+head -c 4096 /dev/urandom > "$PANEL_DB"
+$TOOLING/panel-restore.sh "$BACKUP2" >/tmp/restore-damaged.out 2>&1; rc=$?
+grep 'NOT carried' /tmp/restore-damaged.out | sed 's/^/        /'
+expect "restore over a damaged database: exit 0 with a warning that revocations were not carried (rc=$rc)" \
+  bash -c "[ $rc = 0 ] && grep -q 'NOT carried' /tmp/restore-damaged.out"
+expect "as warned, device C (active in that backup) syncs again" test "$(device_sync "$TOKEN_C")" = 200
+expect "the owner logs in and revokes device C again" \
+  test "$(owner POST /api/v1/session -d "{\"password\":\"$PANEL_PW\"}") $(owner DELETE "/api/v1/devices/$DEV_C")" = "200 200"
+expect "device C is refused again (401)" test "$(device_sync "$TOKEN_C")" = 401
+TOKEN_C=$(pair "iPhone lab A (tercera vinculación)")
+expect "a new pairing syncs the restored data" test "$(device_sync "$TOKEN_C")" = 200
+
+# ---------------------------------------------------------------------------
+scenario S "Owner password change; disabling and re-enabling the panel keeps its data"
+expect "panel-set-password.sh --password-stdin changes the password" bash -c "printf '%s\n' '$PANEL_PW2' | $TOOLING/panel-set-password.sh --password-stdin"
+expect "the open session was closed (401)" test "$(owner GET /api/v1/overview)" = 401
+expect "the old password is refused (401)" test "$(owner POST /api/v1/session -d "{\"password\":\"$PANEL_PW\"}")" = 401
+expect "the new password works (200)" test "$(owner POST /api/v1/session -d "{\"password\":\"$PANEL_PW2\"}")" = 200
+expect "provision --no-panel disables it" prov --no-panel
+expect "panel and timer stopped and disabled; database and backups kept" \
+  bash -c "! systemctl is-active --quiet $PUNIT && ! systemctl is-enabled --quiet $PUNIT && ! systemctl is-active --quiet agentdeck-panel-backup.timer && [ -f $PANEL_DB ] && ls $BACKUPS/panel-*.db >/dev/null"
+expect "Caddy no longer has the panel site" bash -c "! grep -q '$PANEL' /etc/caddy/Caddyfile"
+expect "health check passes without the panel and does not mention it" bash -c "$TOOLING/healthcheck.sh --wait 20 > /tmp/h.out && ! grep -qi panel /tmp/h.out"
+expect "re-enable with --panel-domain: the owner exists, so nothing is asked" prov --panel-domain "$PANEL"
+expect "panel back and healthy with the same data (1 server, 2 projects)" bash -c "$TOOLING/healthcheck.sh --wait 20 >/dev/null && [ \"\$(/usr/local/bin/agentdeck-panel status --db $PANEL_DB | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d[\"servers\"], d[\"projects\"])')\" = '1 2' ]"
+expect "device C keeps syncing after disable and re-enable" eventually 200 device_sync "$TOKEN_C"
+expect "agent session survived all panel operations" test "$(pane_pid)" = "$PANE_PID"
+
 echo
 echo "===================================================="
-echo "H1.2/H2 VPS LAB: $PASS passed, $FAIL failed"
+echo "H1.2/H2/H4 VPS LAB: $PASS passed, $FAIL failed"
 echo "===================================================="
 [ "$FAIL" -eq 0 ]

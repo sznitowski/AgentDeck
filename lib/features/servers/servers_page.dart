@@ -25,12 +25,17 @@ class ServersPage extends StatefulWidget {
       this.credentials,
       this.knownHosts,
       this.connection,
-      this.tmuxReferences});
+      this.tmuxReferences,
+      this.active = true});
   final ServerProfileRepository? profiles;
   final SecureCredentialStore? credentials;
   final KnownHostRepository? knownHosts;
   final SshConnectionService? connection;
   final TmuxSessionRepository? tmuxReferences;
+
+  /// Whether this tab is visible; profiles are re-read when it becomes visible
+  /// so servers imported from the panel show up without restarting the app.
+  final bool active;
 
   @override
   State<ServersPage> createState() => _ServersPageState();
@@ -65,6 +70,12 @@ class _ServersPageState extends State<ServersPage> {
       setState(() {});
     });
     if (_ready) _load();
+  }
+
+  @override
+  void didUpdateWidget(ServersPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active && _ready) _load();
   }
 
   @override
@@ -335,6 +346,7 @@ class _ServersPageState extends State<ServersPage> {
     final state = widget.connection?.state ?? ConnectionState.disconnected;
     final thisConnected =
         p != null && _connectedId == p.id && state == ConnectionState.connected;
+    final missingCredential = p != null && p.credentialId.isEmpty;
     return SafeArea(
         child: ListView(padding: const EdgeInsets.all(20), children: [
       Row(children: [
@@ -360,7 +372,9 @@ class _ServersPageState extends State<ServersPage> {
       for (final server in _servers)
         ListTile(
           title: Text(server.name),
-          subtitle: Text('${server.host}:${server.port}'),
+          subtitle: Text(server.credentialId.isEmpty
+              ? '${server.host}:${server.port}\nFalta configurar acceso SSH'
+              : '${server.host}:${server.port}'),
           trailing: server.environment == Environment.production
               ? const Chip(label: Text('PRODUCTION'))
               : null,
@@ -381,6 +395,35 @@ class _ServersPageState extends State<ServersPage> {
         Text('${p.host}:${p.port}'),
         Text('user: ${p.username}'),
         Text('authentication: ${p.authenticationMethod.name}'),
+        if (missingCredential)
+          Card(
+            key: const Key('server-missing-credential'),
+            color: Theme.of(context).colorScheme.tertiaryContainer,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Falta configurar acceso SSH',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  Text(p.authenticationMethod ==
+                          SshAuthenticationMethod.privateKey
+                      ? 'Este servidor vino del panel sin credencial. Pegá su '
+                          'clave privada: queda solo en el llavero de este '
+                          'dispositivo.'
+                      : 'Este servidor vino del panel sin credencial. '
+                          'Escribí su contraseña: queda solo en el llavero de '
+                          'este dispositivo.'),
+                  const SizedBox(height: 8),
+                  FilledButton(
+                    key: const Key('server-configure-access'),
+                    onPressed: _busy ? null : () => _editServer(p),
+                    child: const Text('Configurar acceso SSH'),
+                  ),
+                ],
+              ),
+            ),
+          ),
         Text('connection: ${thisConnected ? 'CONNECTED' : state.name}'),
         if (thisConnected) ...[
           const Text('Host verification: Trusted'),
@@ -437,6 +480,7 @@ class _ServersPageState extends State<ServersPage> {
           FilledButton(
               onPressed: !_ready ||
                       _busy ||
+                      missingCredential ||
                       state == ConnectionState.connected ||
                       state == ConnectionState.connecting ||
                       state == ConnectionState.reconnecting
@@ -518,6 +562,11 @@ class _ServerEditorDialogState extends State<_ServerEditorDialog> {
       widget.existing?.environment ?? Environment.development;
   String? validation;
 
+  /// New servers and servers imported without a credential need one; an
+  /// existing credential is kept when the field is left blank.
+  bool get _needsCredential =>
+      widget.existing == null || widget.existing!.credentialId.isEmpty;
+
   @override
   void dispose() {
     name.dispose();
@@ -542,6 +591,7 @@ class _ServerEditorDialogState extends State<_ServerEditorDialog> {
         parsed > 65535 ||
         (secret.text.isEmpty &&
             (widget.existing == null ||
+                widget.existing!.credentialId.isEmpty ||
                 method != widget.existing!.authenticationMethod))) {
       setState(() =>
           validation = 'Enter name, host, user, valid port and a credential.');
@@ -624,7 +674,7 @@ class _ServerEditorDialogState extends State<_ServerEditorDialog> {
                       autocorrect: false,
                       enableSuggestions: false,
                       decoration: InputDecoration(
-                          labelText: widget.existing == null
+                          labelText: _needsCredential
                               ? 'Password'
                               : 'New password (blank keeps current)')),
                 if (method == SshAuthenticationMethod.privateKey) ...[
@@ -635,7 +685,7 @@ class _ServerEditorDialogState extends State<_ServerEditorDialog> {
                       autocorrect: false,
                       enableSuggestions: false,
                       decoration: InputDecoration(
-                          labelText: widget.existing == null
+                          labelText: _needsCredential
                               ? 'Paste PEM/OpenSSH private key'
                               : 'New private key (blank keeps current)',
                           helperText:

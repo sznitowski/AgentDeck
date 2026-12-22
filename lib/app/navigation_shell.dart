@@ -43,6 +43,7 @@ class _NavigationShellState extends State<NavigationShell> {
           openAssistant: _openAssistant,
         ),
         ServersPage(
+          active: selectedIndex == 1,
           profiles: widget.services?.profiles,
           credentials: widget.services?.credentials,
           knownHosts: widget.services?.knownHosts,
@@ -70,6 +71,7 @@ class _NavigationShellState extends State<NavigationShell> {
           pushRegistrations: widget.services?.pushRegistrations,
           relayConfig: widget.services?.relayConfig,
           pushRegistration: widget.services?.pushRegistration,
+          panelSync: widget.services?.panelSync,
         ),
       ];
 

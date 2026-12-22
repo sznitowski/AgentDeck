@@ -1,0 +1,31 @@
+# Private web panel (stage H4). deploy/vps/provision.sh renders this block when
+# given --panel-domain: it replaces panel.example.com and, with --panel-allow,
+# the networks after "::1/128" on the @owner line. For a manual setup (Caddy
+# not managed by provision.sh), copy it and edit both.
+#
+# The panel listens on 127.0.0.1:8790 (plain HTTP) and runs with
+# `agentdeck-panel serve --production` behind this site. Only loopback (health
+# checks on the host) and the owner's private network reach it; every other
+# client gets 404. Default network: Tailscale (100.64.0.0/10, fd7a:115c:a1e0::/48).
+# For a full *.ts.net name Caddy gets the certificate from the local tailscaled
+# (needs TS_PERMIT_CERT_UID=caddy in /etc/default/tailscaled).
+panel.example.com {
+	encode zstd gzip
+
+	@owner remote_ip 127.0.0.1/32 ::1/128 100.64.0.0/10 fd7a:115c:a1e0::/48
+	handle @owner {
+		request_body {
+			max_size 512KB
+		}
+		reverse_proxy 127.0.0.1:8790 {
+			transport http {
+				dial_timeout 3s
+				response_header_timeout 15s
+			}
+		}
+	}
+	respond 404
+
+	# The panel sets CSP, HSTS, nosniff and no-referrer on its own responses.
+	header -Server
+}
