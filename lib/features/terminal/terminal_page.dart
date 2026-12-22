@@ -1,15 +1,69 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:xterm/xterm.dart' as xterm;
 
 import '../../core/domain/profiles.dart';
+import '../../shared/scroll_behavior.dart';
 import '../connections/application/ssh_connection_service.dart';
 import '../connections/domain/ssh_models.dart';
 import 'application/terminal_controller.dart';
+import 'terminal_output_filter.dart';
+import 'terminal_text_input.dart';
 import '../tmux/application/tmux_service.dart';
 import '../tmux/domain/tmux_models.dart';
+
+/// Whether the key toolbar starts visible on [platform]. The toolbar stands
+/// in for the Esc, Tab, Ctrl and arrow keys that the iPhone keyboard lacks; a
+/// computer keyboard has them, so on desktop the toolbar starts hidden. The
+/// app bar button shows it on every platform.
+bool keyToolbarVisibleByDefault(TargetPlatform platform) => switch (platform) {
+      TargetPlatform.windows ||
+      TargetPlatform.linux ||
+      TargetPlatform.macOS =>
+        false,
+      _ => true,
+    };
+
+/// Whether the terminal opens its own text input connection on [platform]
+/// instead of xterm's.
+///
+/// xterm 4.0.0 opens the platform text input connection without a view id,
+/// and Flutter's Windows engine refuses it ("Could not set client, view ID is
+/// null"). Letters then never reached the shell, while Ctrl shortcuts, which
+/// travel as key events, still did. On Windows xterm runs with
+/// `hardwareKeyboardOnly` and [TerminalTextInput] opens the connection with
+/// the view id, so Windows delivers typed text, dead-key accents, AltGr
+/// characters and Alt codes the way it does to text fields. Phones keep
+/// xterm's connection: their on-screen keyboard needs it.
+bool terminalReplacesXtermTextInput(TargetPlatform platform) =>
+    platform == TargetPlatform.windows;
+
+/// Terminal shortcuts for [platform], or null to keep xterm's defaults.
+///
+/// xterm binds Ctrl+A to select all on Windows and Linux, which keeps it from
+/// the shell, where Ctrl+A moves to the start of the line. There select all
+/// moves to Ctrl+Shift+A, as in Windows Terminal. Copy stays on Ctrl+Shift+C
+/// because Ctrl+C interrupts the running command, and paste works with
+/// Ctrl+V and Ctrl+Shift+V. Apple platforms keep the Cmd shortcuts.
+Map<ShortcutActivator, Intent>? terminalShortcutsFor(TargetPlatform platform) =>
+    switch (platform) {
+      TargetPlatform.windows || TargetPlatform.linux => _pcTerminalShortcuts,
+      _ => null,
+    };
+
+const Map<ShortcutActivator, Intent> _pcTerminalShortcuts = {
+  SingleActivator(LogicalKeyboardKey.keyC, control: true, shift: true):
+      CopySelectionTextIntent.copy,
+  SingleActivator(LogicalKeyboardKey.keyV, control: true):
+      PasteTextIntent(SelectionChangedCause.keyboard),
+  SingleActivator(LogicalKeyboardKey.keyV, control: true, shift: true):
+      PasteTextIntent(SelectionChangedCause.keyboard),
+  SingleActivator(LogicalKeyboardKey.keyA, control: true, shift: true):
+      SelectAllTextIntent(SelectionChangedCause.keyboard),
+};
 
 class TerminalPage extends StatefulWidget {
   const TerminalPage(
@@ -32,11 +86,14 @@ class _TerminalPageState extends State<TerminalPage> {
   late final TerminalController _connectionTerminal;
   late final xterm.Terminal _terminal;
   late final xterm.TerminalController _viewController;
+  final _outputFilter = TerminalOutputFilter();
+  final _terminalFocus = FocusNode();
+  final _terminalScroll = ScrollController();
   StreamSubscription<String>? _outputSubscription;
   StreamSubscription<TerminalStatus>? _statusSubscription;
   TerminalStatus _status = TerminalStatus.opening;
   bool _ctrl = false;
-  bool _toolbarVisible = true;
+  bool _toolbarVisible = keyToolbarVisibleByDefault(defaultTargetPlatform);
   String? _errorCategory;
 
   @override
@@ -56,7 +113,8 @@ class _TerminalPageState extends State<TerminalPage> {
       onResize: (columns, rows, _, __) =>
           _connectionTerminal.resize(columns, rows),
     );
-    _outputSubscription = _connectionTerminal.output.listen(_terminal.write);
+    _outputSubscription = _connectionTerminal.output
+        .listen((data) => _terminal.write(_outputFilter.filter(data)));
     _statusSubscription = _connectionTerminal.statuses.listen((status) {
       if (mounted) setState(() => _status = status);
     });
@@ -127,6 +185,15 @@ class _TerminalPageState extends State<TerminalPage> {
     if (_ctrl) setState(() => _ctrl = false);
   }
 
+  /// Types [text] from [TerminalTextInput] and, as xterm does for its own
+  /// typing, scrolls back down to the prompt.
+  void _typeText(String text) {
+    _terminal.textInput(text);
+    if (_terminalScroll.hasClients) {
+      _terminalScroll.jumpTo(_terminalScroll.position.maxScrollExtent);
+    }
+  }
+
   Future<void> _copy() async {
     final selection = _viewController.selection;
     if (selection == null) return;
@@ -148,8 +215,22 @@ class _TerminalPageState extends State<TerminalPage> {
     unawaited(_statusSubscription?.cancel());
     unawaited(_connectionTerminal.close());
     _viewController.dispose();
+    _terminalFocus.dispose();
+    _terminalScroll.dispose();
     super.dispose();
   }
+
+  Widget _terminalView(bool active, {FocusOnKeyEventCallback? onKeyEvent}) =>
+      xterm.TerminalView(_terminal,
+          controller: _viewController,
+          focusNode: _terminalFocus,
+          scrollController: _terminalScroll,
+          autofocus: true,
+          readOnly: !active,
+          hardwareKeyboardOnly:
+              terminalReplacesXtermTextInput(defaultTargetPlatform),
+          onKeyEvent: onKeyEvent,
+          shortcuts: terminalShortcutsFor(defaultTargetPlatform));
 
   @override
   Widget build(BuildContext context) {
@@ -189,10 +270,15 @@ class _TerminalPageState extends State<TerminalPage> {
                     child: const Text('Close'))
               ]),
         Expanded(
-            child: xterm.TerminalView(_terminal,
-                controller: _viewController,
-                autofocus: true,
-                readOnly: !active)),
+            child: TextSelectionScrollConfiguration(
+                child: terminalReplacesXtermTextInput(defaultTargetPlatform)
+                    ? TerminalTextInput(
+                        focusNode: _terminalFocus,
+                        enabled: active,
+                        onText: _typeText,
+                        builder: (context, onKeyEvent) =>
+                            _terminalView(active, onKeyEvent: onKeyEvent))
+                    : _terminalView(active))),
         if (active && _toolbarVisible)
           SafeArea(
               top: false,

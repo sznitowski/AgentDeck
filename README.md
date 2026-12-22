@@ -11,3 +11,5 @@ Push (H2, 2026-12-08): the relay sends real APNs over HTTP/2 with an ES256 provi
 Flutter 3.47.5 / Dart 3.13.4 is installed at C:\Users\vszni\sdk\flutter, outside this repository (not on PATH). Runtime packages: dartssh2 4.1.0, flutter_secure_storage 11.2.0, path_provider 2.1.6, xterm 4.0.0.
 
 Quality gates: `tool/ci_verify.sh` (Codemagic) or `tool/pre_ci_check.ps1` (Windows).
+
+Everyday testing on the PC: the same app runs as a Windows desktop build connected to the VPS over SSH, without Codemagic or TestFlight per change. See `docs/05-quality/WINDOWS_DESKTOP_DEV.md` (ADR-024).

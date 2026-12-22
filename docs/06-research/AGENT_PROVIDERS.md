@@ -97,3 +97,14 @@ Investigation of CLI coding agents for remote execution inside managed tmux sess
   - `agentdeck-fake-agent success`: Emits `[FINISHED]` and exits with code `0`.
   - `agentdeck-fake-agent fail`: Emits `[FAILED]` and exits with code `1`.
 - **Purpose**: Fully deterministic, reproducible verification of provider discovery, version extraction, tmux launch, running detection, waiting inference, terminal attach/detach, process survival across SSH loss, reconnect discovery, and exit code classification without external APIs or credentials.
+
+---
+
+## 7. Server PATH
+
+AgentDeck runs each candidate's version command as a non-interactive SSH command and starts agents inside tmux, so the binary must be on both PATHs:
+
+- **Non-interactive SSH commands.** Bash reads no login profile for them (`~/.profile` is skipped). Ubuntu's bash reads `~/.bashrc` for commands that arrive over SSH, but a stock `~/.bashrc` returns early for non-interactive shells, so the PATH line for a user-level install (`~/.local/bin`, an npm prefix) must come before that guard, for example `case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac`.
+- **tmux.** New sessions take PATH from the tmux server's global environment, copied when the server started. After changing PATH, run `tmux set-environment -g PATH "$PATH"` from a new SSH shell to update a running server.
+
+Check from another machine: `ssh <user>@<server> 'claude --version; codex --version'` prints both versions.

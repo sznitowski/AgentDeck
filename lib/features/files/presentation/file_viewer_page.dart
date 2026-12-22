@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/domain/posix_path.dart';
 import '../../../core/domain/profiles.dart';
+import '../../../shared/scroll_behavior.dart';
 import '../application/remote_file_service.dart';
 import '../domain/remote_file_models.dart';
 
@@ -238,7 +239,8 @@ class _FileViewerPageState extends State<FileViewerPage> {
                           ),
                         ),
                       )
-                    : Padding(
+                    : TextSelectionScrollConfiguration(
+                        child: Padding(
                         padding: const EdgeInsets.all(8.0),
                         child: TextField(
                           controller: _textController,
@@ -262,7 +264,7 @@ class _FileViewerPageState extends State<FileViewerPage> {
                             }
                           },
                         ),
-                      ),
+                      )),
           ),
         ],
       ),

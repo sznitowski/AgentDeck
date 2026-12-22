@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../shared/scroll_behavior.dart';
 import '../connections/application/ssh_connection_service.dart';
 import '../connections/domain/ssh_models.dart' show SshFailure;
 import 'assistant_protocol.dart';
@@ -157,7 +158,8 @@ class _AssistantPageState extends State<AssistantPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Expanded(
-                    child: ListView(
+                    child: TextSelectionScrollConfiguration(
+                        child: ListView(
                       controller: _transcript,
                       padding: const EdgeInsets.all(16),
                       children: [
@@ -200,7 +202,7 @@ class _AssistantPageState extends State<AssistantPage> {
                             ),
                           ),
                       ],
-                    ),
+                    )),
                   ),
                   if (_sending) const LinearProgressIndicator(),
                   if (_notice case final notice?)
