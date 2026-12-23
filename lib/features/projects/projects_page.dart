@@ -14,6 +14,7 @@ import '../notifications/application/notification_coordinator.dart';
 import '../servers/domain/server_profile_repository.dart';
 import '../terminal/terminal_page.dart';
 import 'application/project_workspace_coordinator.dart';
+import 'application/repo_scanner.dart';
 import 'domain/project_profile_repository.dart';
 import 'presentation/project_workspace_page.dart';
 
@@ -143,6 +144,7 @@ class _ProjectsPageState extends State<ProjectsPage> {
       builder: (context) => _ProjectEditorDialog(
         existing: old,
         servers: _serverList,
+        connection: widget.connection,
       ),
     );
 
@@ -495,6 +497,8 @@ class _ProjectsPageState extends State<ProjectsPage> {
                                               builder: (_) => TerminalPage(
                                                 profile: server,
                                                 connection: widget.connection!,
+                                                initialDirectory:
+                                                    p.workingDirectory,
                                               ),
                                             ),
                                           );
@@ -557,10 +561,12 @@ class _ProjectEditorDialog extends StatefulWidget {
   const _ProjectEditorDialog({
     this.existing,
     required this.servers,
+    this.connection,
   });
 
   final ProjectProfile? existing;
   final List<ServerProfile> servers;
+  final SshConnectionService? connection;
 
   @override
   State<_ProjectEditorDialog> createState() => _ProjectEditorDialogState();
@@ -573,6 +579,71 @@ class _ProjectEditorDialogState extends State<_ProjectEditorDialog> {
   late final TextEditingController _runtime;
   late String _serverId;
   late Environment _environment;
+  bool _scanning = false;
+  String? _scanError;
+
+  bool get _connectedToServer {
+    final connection = widget.connection;
+    return connection != null &&
+        connection.state == ConnectionState.connected &&
+        connection.connectedProfileId == _serverId;
+  }
+
+  Future<void> _pickRepository() async {
+    final connection = widget.connection;
+    if (connection == null || !_connectedToServer) return;
+    setState(() {
+      _scanning = true;
+      _scanError = null;
+    });
+    List<RemoteRepository> found;
+    try {
+      found = await scanRemoteRepositories(connection, _serverId);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _scanning = false;
+          _scanError = 'No pude leer ~/repos en el servidor.';
+        });
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _scanning = false);
+    if (found.isEmpty) {
+      setState(() => _scanError =
+          'No hay carpetas en ~/repos. Cloná el repo ahí y volvé a intentar.');
+      return;
+    }
+    final picked = await showDialog<RemoteRepository>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Repos en ~/repos'),
+        children: [
+          for (final repo in found)
+            SimpleDialogOption(
+              key: Key('repo-option-${repo.name}'),
+              onPressed: () => Navigator.pop(context, repo),
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.folder_outlined),
+                title: Text(repo.name),
+                subtitle: Text(repo.remoteUrl ?? repo.path,
+                    style: const TextStyle(fontSize: 12)),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _workingDir.text = picked.path;
+      if (_name.text.trim().isEmpty) _name.text = picked.name;
+      if (_repository.text.trim().isEmpty && picked.remoteUrl != null) {
+        _repository.text = picked.remoteUrl!;
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -627,6 +698,31 @@ class _ProjectEditorDialogState extends State<_ProjectEditorDialog> {
                       'Ruta absoluta en el servidor. Usá pwd para verla.',
                   helperMaxLines: 2),
             ),
+            if (widget.connection != null) ...[
+              const SizedBox(height: 4),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: const Key('project-pick-repo'),
+                  onPressed:
+                      _connectedToServer && !_scanning ? _pickRepository : null,
+                  icon: _scanning
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.folder_special_outlined),
+                  label: Text(_connectedToServer
+                      ? 'Elegir un repo de ~/repos'
+                      : 'Conectá este servidor para elegir un repo de ~/repos'),
+                ),
+              ),
+              if (_scanError != null)
+                Text(_scanError!,
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(context).colorScheme.error)),
+            ],
             const SizedBox(height: 12),
             DropdownButtonFormField<Environment>(
               initialValue: _environment,

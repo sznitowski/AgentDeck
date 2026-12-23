@@ -9,6 +9,9 @@ import '../../core/domain/profiles.dart';
 import '../../shared/scroll_behavior.dart';
 import '../connections/application/ssh_connection_service.dart';
 import '../connections/domain/ssh_models.dart';
+import '../copilot/application/copilot_service.dart';
+import '../copilot/domain/copilot_models.dart';
+import '../copilot/presentation/copilot_panel.dart';
 import 'application/terminal_controller.dart';
 import 'terminal_output_filter.dart';
 import 'terminal_text_input.dart';
@@ -65,18 +68,36 @@ const Map<ShortcutActivator, Intent> _pcTerminalShortcuts = {
       SelectAllTextIntent(SelectionChangedCause.keyboard),
 };
 
+/// Shell input that moves a new shell to [directory], or null when the path
+/// is not a plain absolute path. Paths are validated, and quoted anyway.
+String? shellCdCommand(String directory) => validWorkingDirectory(directory)
+    ? "cd '${directory.replaceAll("'", r"'\''")}'\r"
+    : null;
+
+/// Window width from which the copilot opens beside the terminal instead of
+/// on its own page.
+const copilotSidePanelMinWidth = 1000.0;
+
 class TerminalPage extends StatefulWidget {
   const TerminalPage(
       {super.key,
       required this.profile,
       required this.connection,
       this.tmux,
-      this.sessionName})
+      this.sessionName,
+      this.initialDirectory,
+      this.copilot})
       : assert((tmux == null) == (sessionName == null));
   final ServerProfile profile;
   final SshConnectionService connection;
   final TmuxService? tmux;
   final String? sessionName;
+
+  /// Folder a new shell moves to after it opens (shells only, not tmux).
+  final String? initialDirectory;
+
+  /// Agent session the copilot reads; shows the copilot button when set.
+  final CopilotTarget? copilot;
 
   @override
   State<TerminalPage> createState() => _TerminalPageState();
@@ -95,6 +116,11 @@ class _TerminalPageState extends State<TerminalPage> {
   bool _ctrl = false;
   bool _toolbarVisible = keyToolbarVisibleByDefault(defaultTargetPlatform);
   String? _errorCategory;
+  bool _copilotOpen = false;
+  CopilotService? _copilotService;
+
+  CopilotService get _copilot =>
+      _copilotService ??= CopilotService(connection: widget.connection);
 
   @override
   void initState() {
@@ -125,6 +151,11 @@ class _TerminalPageState extends State<TerminalPage> {
     try {
       await _connectionTerminal.open(
           columns: _terminal.viewWidth, rows: _terminal.viewHeight);
+      final directory = widget.initialDirectory;
+      final cd = directory == null ? null : shellCdCommand(directory);
+      if (widget.tmux == null && cd != null) {
+        await _connectionTerminal.send(cd);
+      }
     } on TmuxFailure catch (failure) {
       if (mounted)
         setState(() {
@@ -232,12 +263,34 @@ class _TerminalPageState extends State<TerminalPage> {
           onKeyEvent: onKeyEvent,
           shortcuts: terminalShortcutsFor(defaultTargetPlatform));
 
+  void _toggleCopilot(bool wide) {
+    final target = widget.copilot;
+    if (target == null) return;
+    if (wide) {
+      setState(() => _copilotOpen = !_copilotOpen);
+      return;
+    }
+    Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => CopilotPage(target: target, service: _copilot)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final active = _status == TerminalStatus.active;
+    final wide = MediaQuery.sizeOf(context).width >= copilotSidePanelMinWidth;
+    final copilot = widget.copilot;
+    final copilotBeside = copilot != null && _copilotOpen && wide;
     return Scaffold(
       appBar:
           AppBar(title: Text('${widget.profile.name} · Terminal'), actions: [
+        if (copilot != null)
+          IconButton(
+              key: const Key('terminal-copilot'),
+              tooltip: 'Copiloto',
+              isSelected: copilotBeside,
+              onPressed: () => _toggleCopilot(wide),
+              icon: const Icon(Icons.auto_awesome_outlined),
+              selectedIcon: const Icon(Icons.auto_awesome)),
         if (widget.tmux != null)
           TextButton(onPressed: _detach, child: const Text('Detach')),
         IconButton(
@@ -251,7 +304,22 @@ class _TerminalPageState extends State<TerminalPage> {
                   child: Text('PRODUCTION',
                       style: TextStyle(fontWeight: FontWeight.bold)))),
       ]),
-      body: Column(children: [
+      body: Row(children: [
+        Expanded(child: _terminalColumn(active)),
+        if (copilotBeside) ...[
+          const VerticalDivider(width: 1),
+          SizedBox(
+              width: 420,
+              child: CopilotPanel(
+                  target: copilot,
+                  service: _copilot,
+                  onClose: () => setState(() => _copilotOpen = false))),
+        ],
+      ]),
+    );
+  }
+
+  Widget _terminalColumn(bool active) => Column(children: [
         if (!active)
           MaterialBanner(
               content: Text(_status == TerminalStatus.opening
@@ -296,9 +364,7 @@ class _TerminalPageState extends State<TerminalPage> {
                     _button('Copy', _copy),
                     _button('Paste', _paste),
                   ]))),
-      ]),
-    );
-  }
+      ]);
 
   Widget _button(String label, VoidCallback action, {bool selected = false}) =>
       Padding(

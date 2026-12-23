@@ -5,6 +5,8 @@ import 'package:agentdeck/core/domain/agents.dart';
 import 'package:agentdeck/core/domain/git.dart';
 import 'package:agentdeck/core/domain/profiles.dart';
 import 'package:agentdeck/core/domain/server_operations.dart';
+import 'package:agentdeck/features/agents/application/agent_coordinator.dart';
+import 'package:agentdeck/features/agents/presentation/project_agents_view.dart';
 import 'package:agentdeck/features/connections/application/ssh_connection_service.dart';
 import 'package:agentdeck/features/connections/domain/ssh_models.dart';
 import 'package:agentdeck/features/files/application/remote_file_service.dart';
@@ -19,6 +21,7 @@ import 'package:agentdeck/features/projects/presentation/workspace_quick_actions
 import 'package:agentdeck/features/projects/presentation/workspace_server_card.dart';
 import 'package:agentdeck/features/servers/domain/server_profile_repository.dart';
 import 'package:agentdeck/features/servers/presentation/server_operations_page.dart';
+import 'package:agentdeck/features/tmux/domain/tmux_models.dart';
 
 class _FakeServerProfileRepository implements ServerProfileRepository {
   _FakeServerProfileRepository(this.profiles);
@@ -207,6 +210,38 @@ class _FakeRemoteFileService extends RemoteFileService {
   }
 }
 
+class _NoTmuxReferences implements TmuxSessionRepository {
+  @override
+  Future<List<TmuxSessionReference>> forServer(String serverId) async => [];
+  @override
+  Future<void> save(TmuxSessionReference reference) async {}
+  @override
+  Future<void> delete(String serverId, String remoteName) async {}
+  @override
+  Future<void> deleteServer(String serverId) async {}
+  @override
+  Future<void> readCheck() async {}
+}
+
+class _NoInstances implements AgentInstanceRepository {
+  @override
+  Future<List<AgentInstance>> all() async => [];
+  @override
+  Future<List<AgentInstance>> forServer(String serverId) async => [];
+  @override
+  Future<List<AgentInstance>> forProject(
+          String serverId, String projectId) async =>
+      [];
+  @override
+  Future<AgentInstance?> find(String id) async => null;
+  @override
+  Future<void> put(AgentInstance instance) async {}
+  @override
+  Future<void> delete(String id) async {}
+  @override
+  Future<void> readCheck() async {}
+}
+
 void main() {
   final server = const ServerProfile(
     id: 'srv-1',
@@ -233,6 +268,7 @@ void main() {
     GitService? gitService,
     ServerOperationsService? serverOpsService,
     RemoteFileService? fileService,
+    AgentCoordinator? agents,
   }) {
     return MaterialApp(
       theme: ThemeData.dark(),
@@ -244,6 +280,7 @@ void main() {
         gitService: gitService,
         serverOpsService: serverOpsService,
         fileService: fileService,
+        agents: agents,
       ),
     );
   }
@@ -477,6 +514,57 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(ServerOperationsPage), findsOneWidget);
+    });
+    testWidgets('Launch Agent opens the project agents, where agents start',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      final connection = _FakeSshConnectionService();
+      final servers = _FakeServerProfileRepository([server]);
+      final coordinator =
+          ProjectWorkspaceCoordinator(connection: connection, servers: servers);
+      final agents = AgentCoordinator(
+          connection: connection,
+          tmuxReferences: _NoTmuxReferences(),
+          instanceRepository: _NoInstances(),
+          providers: {});
+
+      await tester.pumpWidget(buildTestApp(
+          project: project,
+          coordinator: coordinator,
+          connection: connection,
+          agents: agents));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Launch Agent'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ProjectAgentsView), findsOneWidget);
+      expect(find.text('Agents — Portal Proveedores'), findsOneWidget);
+    });
+
+    testWidgets('Launch Agent explains when agents are unavailable',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      final connection = _FakeSshConnectionService();
+      final servers = _FakeServerProfileRepository([server]);
+      final coordinator =
+          ProjectWorkspaceCoordinator(connection: connection, servers: servers);
+
+      await tester.pumpWidget(buildTestApp(
+          project: project, coordinator: coordinator, connection: connection));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Launch Agent'));
+      await tester.pump();
+
+      expect(find.byType(ProjectAgentsView), findsNothing);
+      expect(find.textContaining('Agentes no disponibles'), findsOneWidget);
     });
   });
 }

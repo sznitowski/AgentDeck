@@ -123,7 +123,10 @@ String quotePosixArgument(String value) {
 }
 
 class _DartSshHandle
-    implements SshSftpTransportHandle, SshAssistantTransportHandle {
+    implements
+        SshSftpTransportHandle,
+        SshAssistantTransportHandle,
+        SshInputTransportHandle {
   const _DartSshHandle(this.client);
   final SSHClient client;
 
@@ -167,8 +170,19 @@ class _DartSshHandle
     );
   }
 
+  @override
+  Future<RemoteCommandResult> runWithInput(
+      List<String> arguments, List<int> input,
+      {Duration timeout = const Duration(seconds: 10)}) {
+    if (input.length > maxRemoteInputBytes) {
+      throw const SshFailure(SshFailureKind.invalidProfile);
+    }
+    return _run(arguments, timeout,
+        stdin: Uint8List.fromList(input), closeStdin: true);
+  }
+
   Future<RemoteCommandResult> _run(List<String> arguments, Duration timeout,
-      {Uint8List? stdin}) async {
+      {Uint8List? stdin, bool closeStdin = false}) async {
     if (arguments.isEmpty ||
         arguments.length > 16 ||
         arguments.any((part) => part.length > 4096)) {
@@ -195,6 +209,8 @@ class _DartSshHandle
       final errDone =
           session.stderr.listen((data) => collect(data, err)).asFuture<void>();
       if (stdin != null) session.write(stdin);
+      // Closing stdin sends EOF once the buffered input is uploaded.
+      if (closeStdin) unawaited(session.stdin.close());
       await Future.wait([session.done, outDone, errDone]).timeout(timeout);
       if (overflow) throw const SshFailure(SshFailureKind.protocol);
       return RemoteCommandResult(

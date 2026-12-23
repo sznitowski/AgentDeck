@@ -111,3 +111,17 @@ The APNs push notification pipeline enables real-time lock-screen alerts when re
 - **Storage**: the device token is a `SecureCredentialStore` entry keyed by panel origin; links and connection metadata are JSON files beside the profile files. Imported servers have an empty credential reference until the user adds one in Servers, which shows «Falta configurar acceso SSH» and disables Connect.
 - `ProjectProfile` gained an optional `branch`; `preferredAgent` is shown as a preference, and installation is still only reported by Agents' detection. See ADR-022 and `docs/03-stages/H4_PANEL_SYNC.md`.
 - **Deployment** (ADR-023): optional component of the same release and `deploy/vps/` tooling, enabled with `provision.sh --panel-domain`. `agentdeck-panel.service` runs as its own user on `127.0.0.1:8790` behind a Caddy site that only passes loopback and the owner's tailnet. `agentdeck_panel/maintenance.py` provides verified online backups and a restore that keeps revocations (`status`, `backup` and `restore` CLI commands, used by `panel-backup.sh`, its daily timer, `panel-restore.sh` and the pre-install backup in `install-release.sh`). See `docs/03-stages/H4_PANEL_DEPLOYMENT.md`.
+
+## Prompt copilot and project fixes (2026-12-21)
+
+- **Domain** (`lib/features/copilot/domain/copilot_models.dart`): `CopilotTarget` (server, the agent's tmux session, project folder, agent name, provider id), `CopilotMessage` (text plus an optional proposed prompt) and `CopilotFailure`, whose kinds map to Spanish messages.
+- **Application** (`lib/features/copilot/application/`): `CopilotService` reads the pane (`tmux capture-pane`) and, for Claude agents, the recent conversation through a Python program on stdin. It runs `claude -p` with fixed arguments and the context on stdin, and parses the JSON reply and the `[PROMPT]` block. It pastes a prompt with a tmux buffer (`load-buffer`, `paste-buffer -p -d`, Enter) only after `agentInputBlock` and Claude Code's session `status` show the agent waiting for input. `CopilotConversation` is a `ChangeNotifier` per `serverId/sessionName`, kept in memory, with busy, retry and sent state.
+- **Presentation** (`lib/features/copilot/presentation/copilot_panel.dart`): `CopilotPanel` has suggestion chips, the exchange, and prompt cards to send, edit and send, or copy (Enter sends, Shift+Enter adds a line); `CopilotPage` wraps it. It opens from the agent detail page or from the Copiloto button of a terminal attached to an agent: beside the terminal on windows at least 1,000 px wide, otherwise as a page.
+- **Transport**: `SshInputTransportHandle.runWithInput`, exposed as `SshConnectionService.runRemoteCommandWithInput`, writes stdin and then closes it, so the remote program reads end of file. The input is at most `maxRemoteInputBytes` (64,000) and the call needs the same connection before and after.
+- **Projects**:
+  - The workspace's Launch Agent opens `ProjectAgentsView` for the project.
+  - The workspace terminal builds its `TmuxService` when the caller passes none.
+  - A plain terminal opened for a project types `cd '<folder>'` once after opening (`shellCdCommand`, validated absolute paths only).
+  - The project editor lists `~/repos/*/` on the connected server with each origin URL minus credentials (`lib/features/projects/application/repo_scanner.dart`).
+
+See ADR-026 and SECURITY_MODEL § Prompt copilot surface.

@@ -6,6 +6,9 @@ import 'package:agentdeck/core/domain/profiles.dart';
 import 'package:agentdeck/core/domain/remote_contracts.dart';
 import 'package:agentdeck/features/connections/application/ssh_connection_service.dart';
 import 'package:agentdeck/features/connections/domain/ssh_models.dart';
+import 'package:agentdeck/features/copilot/application/copilot_conversation.dart';
+import 'package:agentdeck/features/copilot/domain/copilot_models.dart';
+import 'package:agentdeck/features/copilot/presentation/copilot_panel.dart';
 import 'package:agentdeck/features/terminal/application/terminal_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart' hide ConnectionState;
@@ -316,6 +319,92 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await service.dispose();
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('a shell opened for a project moves to its folder',
+      (tester) async {
+    final session = FakeSession();
+    final service = SshConnectionService(
+        credentials: MemorySecrets(),
+        knownHosts: MemoryHosts(),
+        transport: FakeTransport(FakeHandle(session)));
+    await service.connect(profile, approve: (_, __) async => true);
+    await tester.pumpWidget(MaterialApp(
+        home: TerminalPage(
+            profile: profile,
+            connection: service,
+            initialDirectory: '/home/lab/repos/forja-back')));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(
+        session.sent.map(utf8.decode), ["cd '/home/lab/repos/forja-back'\r"]);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await service.dispose();
+  });
+
+  group('copilot button', () {
+    const copilot = CopilotTarget(
+        serverId: 'lab',
+        sessionName: 'ad_agent_claude_0123456789abcdef_8db8e436',
+        workingDirectory: '/home/lab/repos/forja-back',
+        agentName: 'Claude Code',
+        providerId: 'claude');
+
+    Future<SshConnectionService> openWithCopilot(
+        WidgetTester tester, Size size) async {
+      CopilotConversation.resetAll();
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final service = SshConnectionService(
+          credentials: MemorySecrets(),
+          knownHosts: MemoryHosts(),
+          transport: FakeTransport(FakeHandle(FakeSession())));
+      await service.connect(profile, approve: (_, __) async => true);
+      await tester.pumpWidget(MaterialApp(
+          home: TerminalPage(
+              profile: profile, connection: service, copilot: copilot)));
+      await tester.pump(const Duration(milliseconds: 100));
+      return service;
+    }
+
+    testWidgets('opens beside the terminal on a wide window', (tester) async {
+      final service = await openWithCopilot(tester, const Size(1400, 900));
+      expect(find.byType(CopilotPanel), findsNothing);
+      await tester.tap(find.byKey(const Key('terminal-copilot')));
+      await tester.pump();
+      expect(find.byType(CopilotPanel), findsOneWidget);
+      expect(find.byType(CopilotPage), findsNothing);
+      await tester.tap(find.byKey(const Key('copilot-close')));
+      await tester.pump();
+      expect(find.byType(CopilotPanel), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await service.dispose();
+    });
+
+    testWidgets('opens on its own page on a narrow window', (tester) async {
+      final service = await openWithCopilot(tester, const Size(500, 900));
+      await tester.tap(find.byKey(const Key('terminal-copilot')));
+      await tester.pumpAndSettle();
+      expect(find.byType(CopilotPage), findsOneWidget);
+      expect(find.text('Copiloto · forja-back'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await service.dispose();
+    });
+
+    testWidgets('only an agent terminal shows it', (tester) async {
+      final session = FakeSession();
+      final service = SshConnectionService(
+          credentials: MemorySecrets(),
+          knownHosts: MemoryHosts(),
+          transport: FakeTransport(FakeHandle(session)));
+      await service.connect(profile, approve: (_, __) async => true);
+      await tester.pumpWidget(MaterialApp(
+          home: TerminalPage(profile: profile, connection: service)));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const Key('terminal-copilot')), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await service.dispose();
+    });
+  });
 
   test('only Windows replaces xterm\'s text input', () {
     expect(terminalReplacesXtermTextInput(TargetPlatform.windows), isTrue);

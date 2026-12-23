@@ -11,6 +11,7 @@ import 'package:agentdeck/features/agents/providers/codex_provider.dart';
 import 'package:agentdeck/features/agents/providers/fake_agent_provider.dart';
 import 'package:agentdeck/features/connections/application/ssh_connection_service.dart';
 import 'package:agentdeck/features/connections/domain/ssh_models.dart';
+import 'package:agentdeck/features/copilot/presentation/copilot_panel.dart';
 import 'package:agentdeck/features/servers/domain/server_profile_repository.dart';
 import 'package:agentdeck/features/tmux/domain/tmux_models.dart';
 import 'package:flutter/material.dart' hide ConnectionState;
@@ -63,9 +64,15 @@ class _FakeHandle implements SshTmuxTransportHandle {
   @override
   Future<RemoteCommandResult> run(List<String> command,
       {Duration timeout = const Duration(seconds: 10)}) async {
+    if (command.contains('list-sessions')) {
+      return RemoteCommandResult(0, remoteTmuxSessions, '');
+    }
     return const RemoteCommandResult(0, '', '');
   }
 }
+
+/// `tmux list-sessions` output the fake server reports.
+String remoteTmuxSessions = '';
 
 class _FakeTransport implements SshTransport {
   @override
@@ -173,6 +180,7 @@ void main() {
   late AgentCoordinator coordinator;
 
   setUp(() async {
+    remoteTmuxSessions = '';
     instanceRepo = _InMemoryInstanceRepo();
     tmuxRepo = _InMemoryTmuxRepo();
     serverRepo = _InMemoryServerRepo();
@@ -296,6 +304,56 @@ void main() {
         findsOneWidget);
     expect(find.text('Open Terminal'), findsOneWidget);
     expect(find.text('Terminate'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('AgentDetailPage opens the copilot for the agent session',
+      (tester) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final now = DateTime.now().toUtc();
+    const devServer = ServerProfile(
+      id: 'srv-dev',
+      name: 'DEV',
+      host: '10.0.0.2',
+      username: 'dev',
+      credentialId: 'c2',
+    );
+    await serverRepo.save(devServer);
+    await connection.connect(devServer, approve: (_, __) async => true);
+    remoteTmuxSessions = 'ad_agent_codex_proj_y_1234:0:1700000000\n';
+    final instance = AgentInstance(
+      id: 'inst-copilot',
+      providerId: 'codex',
+      serverId: 'srv-dev',
+      projectId: 'proj-y',
+      tmuxSessionName: 'ad_agent_codex_proj_y_1234',
+      workingDirectory: '/home/dev/repos/forja-front',
+      displayName: 'Codex (forja-front)',
+      executionState: AgentExecutionState.running,
+      startedAt: now,
+      lastObservedAt: now,
+    );
+    await instanceRepo.put(instance);
+
+    await tester.pumpWidget(MaterialApp(
+        home: AgentDetailPage(
+            instance: instance,
+            coordinator: coordinator,
+            serverProfiles: serverRepo)));
+    await tester.pump();
+    await tester.pump();
+
+    await tester.tap(find.byKey(const Key('agent-copilot')));
+    await tester.pumpAndSettle();
+    expect(find.byType(CopilotPage), findsOneWidget);
+    expect(find.text('Copiloto · forja-front'), findsOneWidget);
+    expect(
+        find.textContaining(
+            'lee la conversación y la pantalla de OpenAI Codex'),
+        findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });

@@ -1,15 +1,17 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart' hide ConnectionState;
+import 'package:flutter/services.dart';
 
 import '../../../core/domain/agents.dart';
 import '../../../core/domain/git.dart';
 import '../../../core/domain/profiles.dart';
 import '../../../core/domain/server_operations.dart';
 import '../../../core/domain/workspace.dart';
-import '../../agents/agents_page.dart';
 import '../../agents/application/agent_coordinator.dart';
+import '../../agents/presentation/project_agents_view.dart';
 import '../../connections/application/ssh_connection_service.dart';
+import '../../copilot/domain/copilot_models.dart';
 import '../../files/application/remote_file_service.dart';
 import '../../files/presentation/remote_files_page.dart';
 import '../../git/presentation/git_changes_page.dart';
@@ -174,16 +176,51 @@ class _ProjectWorkspacePageState extends State<ProjectWorkspacePage> {
       return;
     }
 
+    // Attaching to a tmux session needs a TmuxService (the projects page does
+    // not pass one, so it is built from the agents' references); without one
+    // the terminal opens a shell in the project folder.
+    final agents = widget.agents;
+    final tmux = attachedSession == null
+        ? null
+        : widget.tmux ??
+            (agents == null
+                ? null
+                : TmuxService(
+                    connection: conn,
+                    references: agents.tmuxReferences,
+                    serverId: server.id));
+    final session = tmux == null ? null : attachedSession;
+    final agent = _snapshot?.agent;
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => TerminalPage(
           profile: server,
           connection: conn,
-          tmux: attachedSession != null ? widget.tmux : null,
-          sessionName: attachedSession,
+          tmux: tmux,
+          sessionName: session,
+          initialDirectory:
+              session == null ? widget.project.workingDirectory : null,
+          copilot: session == null
+              ? null
+              : CopilotTarget(
+                  serverId: server.id,
+                  sessionName: session,
+                  workingDirectory: widget.project.workingDirectory,
+                  agentName:
+                      agent?.providerName ?? agent?.providerId ?? 'Agente',
+                  providerId: agent?.providerId,
+                ),
         ),
       ),
     );
+  }
+
+  Future<void> _copyPath() async {
+    await Clipboard.setData(
+        ClipboardData(text: widget.project.workingDirectory));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Ruta copiada')));
   }
 
   void _openFiles() {
@@ -248,15 +285,30 @@ class _ProjectWorkspacePageState extends State<ProjectWorkspacePage> {
     );
   }
 
+  /// Opens this project's agents, where agents are launched and resumed.
   void _openAgents() {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => AgentsPage(
-          coordinator: widget.agents,
-          serverProfiles: widget.serverProfiles,
-        ),
-      ),
-    );
+    final server = _snapshot?.server;
+    final agents = widget.agents;
+    if (server == null || agents == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('Agentes no disponibles: falta el servidor o el '
+                'servicio de agentes.')),
+      );
+      return;
+    }
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => ProjectAgentsView(
+              server: server,
+              project: widget.project,
+              coordinator: agents,
+              serverProfiles: widget.serverProfiles,
+            ),
+          ),
+        )
+        .then((_) => _refresh());
   }
 
   @override
@@ -540,13 +592,25 @@ class _ProjectWorkspacePageState extends State<ProjectWorkspacePage> {
               ],
             ),
             const SizedBox(height: 10),
-            Text(
-              widget.project.workingDirectory,
-              style: const TextStyle(
-                fontFamily: 'monospace',
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: SelectableText(
+                    widget.project.workingDirectory,
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  key: const Key('workspace-copy-path'),
+                  tooltip: 'Copiar ruta',
+                  onPressed: _copyPath,
+                  icon: const Icon(Icons.copy, size: 18),
+                ),
+              ],
             ),
             const SizedBox(height: 12),
             OutlinedButton.icon(

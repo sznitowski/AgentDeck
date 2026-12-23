@@ -22,6 +22,31 @@ Mouse and keyboard (same day, after the owner reported that the iPhone gestures 
 
 VPS state after this session (user-level, no sudo; nothing under system paths changed): Claude Code 2.1.354 (official installer), Node 24.24.0 in `~/.local/opt` (Node 26 needs `libatomic.so.1`, which is not installed and needs sudo), Codex 0.179.0 (`npm install -g` with the npm prefix `~/.local`) and `agentdeck-ai` 2, copied from `origin/codex/agentdeck-mobile-beta` (blob `337b56f`, the same as on the PC). `~/.bashrc` starts with a guarded line that puts `~/.local/bin` on PATH before the interactive guard, so non-interactive SSH commands (agent detection, `agentdeck-ai`) find the tools (backup: `~/.bashrc.agentdeck-backup`); the running tmux server's global PATH includes it too. When a server release later installs `/usr/local/bin/agentdeck-ai`, delete `~/.local/bin/agentdeck-ai`: `~/.local/bin` comes first in PATH and would shadow the release. The installed release is still `0120dcc` (Dec 8): Companion 0.1.0 with protocol 1, which the app expects, and the push relay, both active. GitHub: `~/.ssh/config` uses the existing deploy key `~/.ssh/agentdeck_github` for `github.com` (host key checked against GitHub's published fingerprint), `git fetch` works, write access is unverified, and git's global name and email are set. Later the same day two more deploy keys were created, for the owner's new private repositories `forja-back` and `forja-front` (NestJS back end and Next.js front end, to be developed from AgentDeck): `~/.ssh/agentdeck_github_forja-back` and `~/.ssh/agentdeck_github_forja-front`, used through the `~/.ssh/config` aliases `github.com-forja-back` and `github.com-forja-front` (previous config kept as `~/.ssh/config.agentdeck-backup-<UTC time>`). The owner added both keys with write access; both repositories are cloned in `~/repos` with those aliases as `origin` (`ssh -T` authenticated as each repository, `git push --dry-run` accepted). Claude Code started with the app's exact tmux command (`tmux -u new-session -d -s <name> -x 80 -y 24 -c ~/repos/forja-back claude`) runs in that folder and first asks "Trust this folder?" with "No, exit" preselected; the probe session was killed without answering, so the owner accepts it on first launch. The VPS checkout stays on `h1-1-relay-pairing` at `0120dcc` (fetched, not updated). An old tmux session from Dec 8, `ad_agent_generic_agentdeck_0001`, is still there. Claude Code is signed in on the VPS (`claude auth status`: claude.ai). Pending (owner): sign in to Codex (`codex login --device-auth`) from the AgentDeck terminal, optionally `agentdeck-ai configure` with an OpenAI key, then launch an agent on a project. The H4 panel deployment and TestFlight acceptance are paused.
 
+Prompt copilot and project fixes (2026-12-21, committed on 2026-12-23; ADR-026). Code:
+
+- `lib/features/copilot/`: models, `CopilotService`, `CopilotConversation` and `CopilotPanel`.
+- `SshInputTransportHandle.runWithInput` in the transport.
+- Project fixes in `project_workspace_page.dart` (Launch Agent, folder with a copy button).
+- `projects_page.dart`, with the repository picker in `repo_scanner.dart`.
+- `terminal_page.dart`: `initialDirectory`, `shellCdCommand` and the Copiloto button.
+
+Claude Code 2.1.354 facts, found on the VPS, that the code relies on:
+
+- Print mode skips the trust prompt.
+- `--bare` reads only API keys, so it is not used.
+- The interactive interface leaves only the visible rows in tmux.
+- The trust prompt has unnumbered options ("No, exit" preselected) and the footer "enter to confirm · esc to cancel".
+- While it works, the footer shows "esc to interrupt", and an Enter interrupts the task and sends ("enter to interrupt and send").
+- `~/.claude/sessions/<pid>.json` holds `tmux` (`<session>:@<window>.%<pane>`), `sessionId`, `cwd`, `status` (`idle`, `busy`) and `statusUpdatedAt`.
+- Conversations are in `~/.claude/projects/<cwd with non-alphanumerics as ->/<sessionId>.jsonl` and appear with the first message.
+- The owner's two Claude sessions run in auto mode.
+
+The probes ran in a throwaway tmux session (`adprobe_copilot`) in `/tmp/agentdeck-copilot-probe`. The session was closed and the folder deleted afterwards. Its conversation remains in `~/.claude/projects/-tmp-agentdeck-copilot-probe/`, and Claude Code's `~/.claude.json` mentions that folder once (its trust answer). Both are harmless and the owner may delete them.
+
+Known gap, not from this round: the OpenAI assistant runs `/usr/local/bin/agentdeck-ai` by absolute path, but on the VPS the script is only in `~/.local/bin`. The assistant reports it as not installed until a server release installs it there or the app's path changes.
+
+Tests: `test/copilot_test.dart`, `test/copilot_widget_test.dart` and `test/project_repo_picker_test.dart`, plus new cases in `terminal_controller_test.dart`, `project_workspace_widget_test.dart` and `agents_widget_test.dart`.
+
 ## Completed (2026-12-08, stage H2 — real APNs and TestFlight preparation)
 
 Recorded first: H1.2 deployed and validated on `relay.forjaloop.com` @ `0120dcc`; event `evt_srv_srv2253550_c5f27d09` seen in the Companion journal and the relay DB (owner-reported).
@@ -56,4 +81,4 @@ Docker Desktop was started again for the lab; it auto-started the `news-*` conta
 
 Follow "Pending signing and delivery steps" in `docs/03-stages/H2_APNS_TESTFLIGHT.md`: Apple Developer Program → App ID with Push → APNs key (.p8) → App Store Connect app + API key → certificate key → Codemagic `app_store_credentials` group → run `ios-unsigned-validation` (first Swift compile) → run `ios-testflight` → install via TestFlight → upgrade the VPS and run `configure-apns.sh` → pair → `apns send-test` → **real alert on the iPhone** (final acceptance).
 
-H2 and the earlier mobile beta rounds are committed (`a52ce4d`, `b4a36a0`, `69492ce`). Both H4 rounds (panel and sync, then deployment and acceptance) are in one commit, and the Windows build with its terminal fixes in the next one (2026-12-21).
+H2 and the earlier mobile beta rounds are committed (`a52ce4d`, `b4a36a0`, `69492ce`). Both H4 rounds (panel and sync, then deployment and acceptance) are in one commit, and the Windows build with its terminal fixes in the next one (2026-12-21). Both commits were pushed on 2026-12-21 (`e5700f7`, `47eb591`). The prompt copilot round (ADR-026) was committed on 2026-12-23.

@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../../core/domain/agents.dart';
 import '../../../core/domain/profiles.dart';
+import '../../copilot/application/copilot_service.dart';
+import '../../copilot/domain/copilot_models.dart';
+import '../../copilot/presentation/copilot_panel.dart';
 import '../../servers/domain/server_profile_repository.dart';
 import '../../terminal/terminal_page.dart';
 import '../../tmux/application/tmux_service.dart';
@@ -64,6 +67,25 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
     }
   }
 
+  CopilotTarget get _copilotTarget => CopilotTarget(
+        serverId: _instance.serverId,
+        sessionName: _instance.tmuxSessionName,
+        workingDirectory: _instance.workingDirectory,
+        agentName:
+            widget.coordinator.getProvider(_instance.providerId)?.displayName ??
+                _instance.displayName ??
+                _instance.providerId,
+        providerId: _instance.providerId,
+      );
+
+  void _openCopilot() {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => CopilotPage(
+            target: _copilotTarget,
+            service:
+                CopilotService(connection: widget.coordinator.connection))));
+  }
+
   void _openTerminal() {
     final tmux = TmuxService(
       connection: widget.coordinator.connection,
@@ -89,6 +111,7 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
               connection: widget.coordinator.connection,
               tmux: tmux,
               sessionName: _instance.tmuxSessionName,
+              copilot: _copilotTarget,
             ),
           ),
         )
@@ -363,6 +386,17 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                 label: const Text('Terminate'),
               ),
             ],
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.tonalIcon(
+              key: const Key('agent-copilot'),
+              onPressed:
+                  isConnected && !_instance.isStale ? _openCopilot : null,
+              icon: const Icon(Icons.auto_awesome),
+              label: const Text('Copiloto: ayuda con el próximo prompt'),
+            ),
           ),
         ],
       ),

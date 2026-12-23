@@ -217,6 +217,17 @@ abstract interface class SshAssistantTransportHandle
   Future<RemoteCommandResult> askAssistant(String payload);
 }
 
+/// Largest stdin accepted by [SshInputTransportHandle.runWithInput].
+const maxRemoteInputBytes = 64000;
+
+/// A command that reads free text from stdin, so the text never travels in
+/// the SSH command line. Stdin is closed (EOF) after [input] is written.
+abstract interface class SshInputTransportHandle extends SshTransportHandle {
+  Future<RemoteCommandResult> runWithInput(
+      List<String> arguments, List<int> input,
+      {Duration timeout = const Duration(seconds: 10)});
+}
+
 abstract interface class SshSftpTransportHandle extends SshTmuxTransportHandle {
   Future<RemoteFileSystem> openSftp();
 }

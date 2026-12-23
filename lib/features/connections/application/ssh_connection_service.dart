@@ -189,6 +189,24 @@ class SshConnectionService {
     return result;
   }
 
+  /// Runs [arguments] on the connected server with [input] on stdin. Free
+  /// text goes in [input], never in [arguments].
+  Future<RemoteCommandResult> runRemoteCommandWithInput(
+      List<String> arguments, List<int> input,
+      {Duration timeout = const Duration(seconds: 10)}) async {
+    final handle = _handle;
+    if (state != ConnectionState.connected ||
+        handle is! SshInputTransportHandle) {
+      throw const SshFailure(SshFailureKind.closed);
+    }
+    final result =
+        await handle.runWithInput(arguments, input, timeout: timeout);
+    if (!identical(_handle, handle)) {
+      throw const SshFailure(SshFailureKind.closed);
+    }
+    return result;
+  }
+
   Future<RemoteCommandResult> runAssistant(
       String profileId, String payload) async {
     final handle = _handle;
