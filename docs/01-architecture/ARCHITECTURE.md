@@ -125,3 +125,22 @@ The APNs push notification pipeline enables real-time lock-screen alerts when re
   - The project editor lists `~/repos/*/` on the connected server with each origin URL minus credentials (`lib/features/projects/application/repo_scanner.dart`).
 
 See ADR-026 and SECURITY_MODEL § Prompt copilot surface.
+
+## Device transfer, Desarrollo and theme (2026-12-23)
+
+- **Transfer** (`lib/features/transfer/`):
+  - `transfer_models.dart` holds `TransferBundle`, `TransferServer` and `TransferProject`, with strict `fromJson` validation and Spanish failure messages.
+  - `transfer_crypto.dart` holds the 16-character Crockford code, scrypt and AES-256-GCM (pointycastle), and the `AGENTDECK1.` + base64url text format.
+  - `transfer_service.dart` collects, seals, opens, plans and applies a bundle, using a background isolate for the crypto. It also leaves, finds, reads and removes packages in the server mailbox.
+  - `transfer_pages.dart` holds `SendConfigurationPage` and `ReceiveConfigurationPage`, opened from Settings and from Desarrollo's welcome card.
+- **Desarrollo** (`lib/features/development/`):
+  - `agent_dialog.dart` reads a question and its choices from the bottom of a screen.
+  - `development_models.dart` holds the session info, the observation and its state (working, asking, ready), the feed entries and the failures.
+  - `development_service.dart` sends the Python program on stdin (`list` and `observe`). It answers a question (re-read, Up/Down, verify, Enter) and stops the agent (Escape while working).
+  - `development_session.dart` is a `ChangeNotifier` per open session. It polls every 2.5 s while visible, asks the copilot once per finished Claude Code turn, and sends answers, prompts and options only on the owner's tap. The supervisor's exchange is the session's `CopilotConversation`, shared with the terminal's copilot panel.
+  - `development_page.dart` is the first tab: server card with Conectar, the agents on the server matched to projects by folder, empty and welcome states, and the Agents button. `development_session_page.dart` is the live view: state bar with Detener, conversation or screen, question card, supervisor card, and a box that sends to the agent or asks the copilot. It also opens the terminal, recording sessions from other devices.
+- **Copilot**: replies may carry up to three options, `[PROMPT: title]…[/PROMPT]`. `CopilotMessage.options` and `choices` hold them, the panel shows one card per option, and sent state is tracked per option. `EditPromptDialog` is public and shared with Desarrollo.
+- **Navigation**: the tabs are Desarrollo (initial), Home, Servers, Projects and Settings. Agents opens from Desarrollo, and Home's third step points to Desarrollo.
+- **Theme** (`lib/app/agentdeck_theme.dart`): a dark warm palette (`AgentDeckColors`, `agentDeckColorScheme`) with an ember orange primary, gold secondary and teal tertiary. It rounds cards (16), buttons and inputs (12) and dialogs (20), and uses floating snackbars. Home and the notification center use the palette instead of fixed blues.
+
+See ADR-027, ADR-028, SECURITY_MODEL § Device transfer surface and § Desarrollo surface.

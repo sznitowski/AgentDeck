@@ -74,13 +74,28 @@ Future<void> settle(WidgetTester tester) async {
 void main() {
   testWidgets('all five destinations navigate to their pages', (tester) async {
     await tester.pumpWidget(const AgentDeckApp());
-    expect(find.text('Tu espacio de trabajo'), findsOneWidget);
+    // Desarrollo is the first tab.
+    expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        0);
+    expect(find.text('Seguí a tus agentes en vivo y respondeles con un toque.'),
+        findsOneWidget);
 
-    for (final label in ['Servers', 'Projects', 'Agents', 'Settings']) {
+    for (final label in [
+      'Home',
+      'Servers',
+      'Projects',
+      'Settings',
+      'Desarrollo'
+    ]) {
       await tester.tap(find.widgetWithText(NavigationDestination, label));
       await tester.pumpAndSettle();
       expect(find.text(label, skipOffstage: false), findsWidgets);
     }
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Home'));
+    await tester.pumpAndSettle();
+    expect(find.text('Tu espacio de trabajo'), findsOneWidget);
+    expect(find.widgetWithText(NavigationDestination, 'Agents'), findsNothing);
     // The M0 placeholder is gone.
     expect(find.text('M0 Bootstrap'), findsNothing);
     expect(find.text('Build stage'), findsNothing);
@@ -94,6 +109,8 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     await tester.pumpWidget(const AgentDeckApp());
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Home'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Asistente IA'));
     await tester.pumpAndSettle();
     expect(find.text('Asistente OpenAI'), findsOneWidget);
@@ -104,7 +121,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
         tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-        1);
+        2);
     expect(tester.takeException(), isNull);
   });
 

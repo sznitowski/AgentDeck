@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../app/agentdeck_theme.dart';
 import '../../../core/domain/events.dart';
 import '../application/notification_coordinator.dart';
 import '../domain/notification_policy.dart';
@@ -111,7 +112,6 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
     final policy = widget.coordinator?.policy ?? NotificationPolicy();
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0B1020),
       appBar: AppBar(
         title: Row(
           children: [
@@ -127,7 +127,7 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
               ),
           ],
         ),
-        backgroundColor: const Color(0xFF131B30),
+        backgroundColor: AgentDeckColors.surfaceContainer,
         elevation: 0,
         actions: [
           IconButton(
@@ -162,7 +162,7 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
           // Filter & Privacy Mode Controls Bar
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            color: const Color(0xFF131B30),
+            color: AgentDeckColors.surfaceContainer,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -242,8 +242,8 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
           style: TextStyle(
               fontSize: 12, color: isSelected ? Colors.white : Colors.white70)),
       selected: isSelected,
-      selectedColor: const Color(0xFF536CFF),
-      backgroundColor: const Color(0xFF1E2846),
+      selectedColor: AgentDeckColors.primaryContainer,
+      backgroundColor: AgentDeckColors.surfaceContainerHigh,
       padding: const EdgeInsets.symmetric(horizontal: 4),
       onSelected: (_) => setState(() => _activeFilter = filter),
     );
@@ -257,10 +257,12 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
         decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFF3B82F6) : Colors.transparent,
+          color: isSelected
+              ? AgentDeckColors.primaryContainer
+              : Colors.transparent,
           borderRadius: BorderRadius.circular(4),
           border: Border.all(
-            color: isSelected ? const Color(0xFF60A5FA) : Colors.white24,
+            color: isSelected ? AgentDeckColors.primary : Colors.white24,
             width: 1,
           ),
         ),
@@ -288,11 +290,13 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
     if (isUnread) {
       borderColor = isActionable
           ? const Color(0xFFEF4444).withValues(alpha: 0.5)
-          : const Color(0xFF536CFF).withValues(alpha: 0.5);
+          : AgentDeckColors.primary.withValues(alpha: 0.5);
     }
 
     return Card(
-      color: isUnread ? const Color(0xFF161F38) : const Color(0xFF11172A),
+      color: isUnread
+          ? AgentDeckColors.surfaceContainerHigh
+          : AgentDeckColors.surfaceContainerLow,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
@@ -341,7 +345,7 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
                     decoration: BoxDecoration(
                       color: isActionable
                           ? const Color(0xFFEF4444)
-                          : const Color(0xFF536CFF),
+                          : AgentDeckColors.primary,
                       shape: BoxShape.circle,
                     ),
                   ),
@@ -380,10 +384,10 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
                   style: FilledButton.styleFrom(
                     backgroundColor: isActionable
                         ? const Color(0xFFEF4444).withValues(alpha: 0.2)
-                        : const Color(0xFF536CFF).withValues(alpha: 0.2),
+                        : AgentDeckColors.primary.withValues(alpha: 0.2),
                     foregroundColor: isActionable
                         ? const Color(0xFFF87171)
-                        : const Color(0xFF818CF8),
+                        : AgentDeckColors.primary,
                     padding:
                         const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                     minimumSize: const Size(60, 32),
@@ -424,7 +428,7 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
         color = const Color(0xFFFBBF24);
         break;
       case EventSeverity.info:
-        color = const Color(0xFF3B82F6);
+        color = AgentDeckColors.tertiary;
         break;
     }
 

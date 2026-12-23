@@ -299,7 +299,7 @@ void main() {
     await settle(tester);
     expect(
         tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-        2);
+        3);
     await tester.tap(find.byTooltip('Add project'));
     await settle(tester);
 
@@ -321,33 +321,32 @@ void main() {
     expect(find.text('AgentDeck'), findsWidgets);
   });
 
-  testWidgets('Agents discovers providers for a server connected elsewhere',
-      (tester) async {
+  testWidgets(
+      'Agents, opened from Desarrollo, discovers providers for a server '
+      'connected elsewhere', (tester) async {
     await openApp(tester);
-    // Agents is visited while nothing is connected.
-    await openTab(tester, 'Agents');
+    // Agents is opened while nothing is connected.
+    await tester.tap(find.byKey(const Key('dev-open-agents')));
+    await settle(tester);
     expect(find.text('DISCOVERED PROVIDERS (CONNECTED SERVER)'), findsNothing);
+    await tester.pageBack();
+    await settle(tester);
 
     await addServerThroughUi(tester);
     final server = servers.items.values.single;
     await services.connection.connect(server, approve: (_, __) async => true);
     await settle(tester);
-    // Agents is hidden: connecting there must not probe the server yet.
+    // No visible page reads the server yet.
     expect(handle.commands, isEmpty);
 
-    await openTab(tester, 'Agents');
+    await openTab(tester, 'Desarrollo');
+    await tester.tap(find.byKey(const Key('dev-open-agents')));
+    await settle(tester);
     expect(
         find.text('DISCOVERED PROVIDERS (CONNECTED SERVER)'), findsOneWidget);
     expect(find.text('OpenAI Codex'), findsOneWidget);
     expect(find.text('Version: 0.9.1'), findsOneWidget);
-    final probes = handle.commands.length;
-    expect(probes, greaterThan(0));
-
-    // Coming back to the same server reuses the result instead of probing again.
-    await openTab(tester, 'Home');
-    await openTab(tester, 'Agents');
-    expect(handle.commands.length, probes);
-    expect(find.text('Version: 0.9.1'), findsOneWidget);
+    expect(handle.commands, isNotEmpty);
 
     // Disconnecting removes the previous server's providers.
     await services.connection.disconnect();

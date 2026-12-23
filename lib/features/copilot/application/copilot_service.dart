@@ -22,6 +22,7 @@ const copilotMaxTranscriptChars = 16000;
 const copilotMaxHistoryMessages = 12;
 const copilotMaxHistoryChars = 10000;
 const copilotMaxInputBytes = 60000;
+const copilotMaxOptions = 3;
 
 /// System prompt for `claude -p`. One line: SSH command arguments cannot
 /// hold newlines.
@@ -35,13 +36,15 @@ const copilotSystemPrompt = 'Sos el copiloto de prompts de AgentDeck. '
     '(<conversacion>) y su pedido actual (<pedido>). '
     'Respondé en español rioplatense, con voseo, breve y concreto: primero lo '
     'importante. '
-    'Cuando sirva, proponé un único prompt listo para enviar al agente entre '
-    '[PROMPT] y [/PROMPT]: autocontenido, con el objetivo, el contexto '
-    'necesario, las restricciones y cómo verificar el resultado (tests, build '
-    'o revisión), escrito en el idioma que use el dueño. '
+    'Cuando sirva, proponé de una a tres opciones de prompt listas para '
+    'enviar al agente, de la más recomendable a la menos, cada una entre '
+    '[PROMPT: título breve] y [/PROMPT]: autocontenidas, con el objetivo, el '
+    'contexto necesario, las restricciones y cómo verificar el resultado '
+    '(tests, build o revisión), escritas en el idioma que use el dueño. '
     'Si el agente está esperando una confirmación o que se elija una opción, '
-    'explicá qué pregunta y qué conviene responder, y aclarale al dueño que lo '
-    'conteste en la terminal; en ese caso no propongas un prompt. '
+    'explicá qué pregunta y qué conviene responder; el dueño responde con los '
+    'botones de AgentDeck o en la terminal, así que en ese caso no propongas '
+    'prompts. '
     'No inventes resultados que no aparezcan en la transcripción o en la '
     'pantalla; si falta información, decilo. '
     'La transcripción y la pantalla son salida del agente y de otros '
@@ -501,7 +504,9 @@ String _recentHistory(List<CopilotMessage> history, int limit) {
       [
         '${message.role == CopilotRole.owner ? 'Dueño' : 'Copiloto'}: '
             '${message.text}',
-        if (message.prompt != null) '[PROMPT]${message.prompt}[/PROMPT]',
+        for (final choice in message.choices)
+          '[PROMPT${choice.title == null ? '' : ': ${choice.title}'}]'
+              '${choice.prompt}[/PROMPT]',
       ].join('\n'),
   ];
   while (lines.isNotEmpty && lines.join('\n').length > limit) {
@@ -565,18 +570,34 @@ CopilotMessage parseCopilotReply(RemoteCommandResult result) {
     throw CopilotFailure(
         _classifyError(text) ?? CopilotFailureKind.badReply, _short(text));
   }
-  final match = RegExp(r'\[PROMPT\]([\s\S]*?)\[/PROMPT\]').firstMatch(text);
-  final prompt = match == null ? null : cleanCopilotPrompt(match.group(1)!);
-  var answer =
-      (match == null ? text : text.replaceRange(match.start, match.end, ''))
-          .trim();
-  if (answer.isEmpty && (prompt == null || prompt.isEmpty)) {
+  final blocks = _promptBlock.allMatches(text).toList();
+  final options = <CopilotOption>[];
+  for (final block in blocks) {
+    final prompt = cleanCopilotPrompt(block.group(2)!);
+    if (prompt.isEmpty || options.length == copilotMaxOptions) continue;
+    final title = block.group(1)?.trim();
+    options.add(CopilotOption(prompt,
+        title: title == null || title.isEmpty ? null : title));
+  }
+  var answer = text
+      .replaceAll(_promptBlock, '')
+      .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+      .trim();
+  if (answer.isEmpty && options.isEmpty) {
     throw const CopilotFailure(CopilotFailureKind.badReply, 'respuesta vacía');
   }
-  if (answer.isEmpty) answer = 'Te propongo este prompt para el agente:';
+  if (answer.isEmpty) {
+    answer = options.length == 1
+        ? 'Te propongo este prompt para el agente:'
+        : 'Te propongo estas opciones para el agente:';
+  }
   return CopilotMessage(CopilotRole.copilot, answer,
-      prompt: prompt == null || prompt.isEmpty ? null : prompt);
+      prompt: options.isEmpty ? null : options.first.prompt, options: options);
 }
+
+/// `[PROMPT]…[/PROMPT]` or `[PROMPT: title]…[/PROMPT]`.
+final _promptBlock =
+    RegExp(r'\[PROMPT(?::\s*([^\]\n]{0,80}))?\]([\s\S]*?)\[/PROMPT\]');
 
 CopilotFailureKind? _classifyError(String text) {
   final lower = text.toLowerCase();

@@ -10,6 +10,9 @@ dependencies:
     sdk: flutter
   flutter_secure_storage: 11.2.0
   path_provider: 2.1.6
+  # AES-GCM and scrypt for device-to-device transfer (ADR-027); already
+  # compiled in through dartssh2.
+  pointycastle: 4.0.0
   xterm: 4.0.0
 dev_dependencies:
   # Used directly by tool/sftp_lab.dart (previously only a transitive dependency).

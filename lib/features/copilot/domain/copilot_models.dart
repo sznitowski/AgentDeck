@@ -29,15 +29,33 @@ class CopilotTarget {
 
 enum CopilotRole { owner, copilot }
 
+/// One prompt the copilot proposes, with an optional short title.
+class CopilotOption {
+  const CopilotOption(this.prompt, {this.title});
+  final String prompt;
+  final String? title;
+}
+
 class CopilotMessage {
-  const CopilotMessage(this.role, this.text, {this.prompt});
+  const CopilotMessage(this.role, this.text,
+      {this.prompt, this.options = const []});
 
   final CopilotRole role;
   final String text;
 
-  /// Prompt the copilot proposes for the agent, if any. It is sent only when
-  /// the owner taps send.
+  /// First prompt the copilot proposes for the agent, if any. Prompts are
+  /// sent only when the owner taps send.
   final String? prompt;
+
+  /// Every proposed prompt (up to three), best first.
+  final List<CopilotOption> options;
+
+  /// [options] when present, else [prompt] as the only choice.
+  List<CopilotOption> get choices => options.isNotEmpty
+      ? options
+      : prompt == null
+          ? const []
+          : [CopilotOption(prompt!)];
 }
 
 enum CopilotFailureKind {
@@ -54,8 +72,9 @@ enum CopilotFailureKind {
   tooLong,
   sendFailed,
 
-  /// The agent shows a confirmation or option prompt; approvals are answered
-  /// only in the terminal (SECURITY_MODEL, M5).
+  /// The agent shows a confirmation or option prompt. The copilot never
+  /// answers it: the owner does, in the terminal or with a tap on
+  /// Desarrollo's buttons (ADR-028).
   awaitingApproval,
 
   /// The agent is working, so a confirmation could appear before the Enter.
@@ -102,7 +121,8 @@ String copilotFailureMessage(CopilotFailure failure) {
       'No pude enviar el prompt al agente. ¿Sigue abierta su sesión de tmux?',
     CopilotFailureKind.awaitingApproval =>
       'Parece que el agente espera una confirmación o que elijas una opción. '
-          'Respondé en la terminal: el copiloto no contesta confirmaciones. '
+          'Respondé en la terminal o con los botones de Desarrollo: el '
+          'copiloto no contesta confirmaciones. '
           'Si no es así, copiá el prompt y pegalo vos.',
     CopilotFailureKind.agentBusy =>
       'El agente está trabajando. Esperá a que termine para enviar el prompt, '

@@ -1,5 +1,27 @@
 # Current stage
 
+**Desarrollo, device transfer and theme (2026-12-23):** the owner asked for a full analysis and tests, and a TestFlight build with every change that starts with their configuration and access to the repositories and the server. They want to develop from the iPhone with minimal participation: watch Claude work, have another agent read its answers and propose the next request, and only accept and choose. They chose to have the Windows app pass everything to the iPhone, and to see the agent's questions as buttons that they always tap themselves. This round adds:
+
+1. **Device transfer** (ADR-027). Settings › «Pasar configuración a otro dispositivo» seals servers (keys, passphrases, verified host keys) and projects in an AES-256-GCM package under a one-time code of 16 characters (scrypt). The package is copied or left in the server mailbox. Settings › «Recibir configuración», or Desarrollo's welcome card, previews it and imports it into the Keychain.
+2. **Desarrollo** (ADR-028), the first tab. It lists the agent sessions on the connected server, from any device. Each opens a live view of the conversation or the screen, with:
+   - the agent's questions as buttons, answered with arrow keys and Enter only after re-reading the question and verifying the selection;
+   - one to three next requests from the copilot when Claude Code finishes a turn, each sent with one tap;
+   - Detener, which sends Escape after a confirmation.
+
+   This amends M5 rule 2, under which answers went only through the terminal, at the owner's request.
+3. **Copilot options.** Replies may carry up to three titled options.
+4. **Theme.** The whole app uses a dark warm theme: ember orange, gold and teal on charcoal. Home and the notification center lose their fixed blues.
+5. **Navigation.** Agents moved behind a button in Desarrollo. The tabs are Desarrollo, Home, Servers, Projects and Settings.
+
+Verified on the VPS with Claude Code 2.1.354, running the app's own `DevelopmentService` with its commands forwarded over ssh:
+- `list` and `observe` worked on the owner's two Claude sessions (idle, with no conversation file yet) and on the lab session.
+- A throwaway session's trust prompt was parsed. Down moved the cursor and the app verified it, with the Enter held back by the test; Up and Enter then answered «No, exit».
+- Nothing remained afterwards.
+
+Checks run: dart format clean (197 files); `flutter analyze` no issues; `flutter test` 434 passed + 1 opt-in skipped (45 new); Python 171 OK (2 skipped); push lab A–Q PASS; `git diff --check` clean; `flutter build windows --debug` succeeded and the app restarted. Committed and pushed on `codex/agentdeck-mobile-beta`, then tag `ios-beta-2026-12-23` for Codemagic `ios-testflight`. The Codemagic build, the install on the iPhone, and the transfer and Desarrollo on the phone are not verified yet.
+
+Next: the owner installs the TestFlight build, passes the configuration from Windows (Settings › Pasar configuración → Dejarlo en el servidor; on the iPhone, Recibir configuración → code → Importar) and develops `forja-back` from Desarrollo. Pending: the Spanish translation of the screens still in English (Servers, Projects, Agents, parts of Settings), alerts when an agent finishes (APNs), and the remaining plan items (Home's progress steps, preview through an SSH tunnel, GitHub repository wizard).
+
 **Prompt copilot and project fixes (2026-12-21, committed on 2026-12-23):** the owner confirmed the plan order. For the copilot they chose their Claude subscription on the VPS; for the next round, a dark theme with a warm brand colour and the whole app in Spanish. First, with the owner's approval, `e5700f7` (H4 panel, sync and deployment) and `47eb591` (Windows build and terminal fixes) were committed on `codex/agentdeck-mobile-beta` and pushed. This round adds:
 
 1. The project workspace's Launch Agent opens that project's agents (it opened the global Agents page). The workspace terminal builds its tmux service when the caller passes none; ProjectsPage never did, which tripped an assert in debug.

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../features/agents/agents_page.dart';
 import '../features/assistant/assistant_page.dart';
 import '../features/assistant/assistant_sessions.dart';
+import '../features/development/presentation/development_page.dart';
 import '../features/home/home_page.dart';
 import '../features/projects/projects_page.dart';
 import '../features/servers/servers_page.dart';
@@ -25,6 +26,17 @@ class _NavigationShellState extends State<NavigationShell> {
 
   void _select(int index) => setState(() => selectedIndex = index);
 
+  /// The agents this device launched and the providers on the connected
+  /// server; reached from Desarrollo. The page brings its own app bar.
+  void _openAgents() {
+    Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => AgentsPage(
+        coordinator: widget.services?.agents,
+        serverProfiles: widget.services?.profiles,
+      ),
+    ));
+  }
+
   void _openAssistant() {
     Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => AssistantPage(
@@ -35,15 +47,26 @@ class _NavigationShellState extends State<NavigationShell> {
   }
 
   List<Widget> get pages => [
+        DevelopmentPage(
+          active: selectedIndex == 0,
+          connection: widget.services?.connection,
+          servers: widget.services?.profiles,
+          projects: widget.services?.projects,
+          transfer: widget.services?.transfer,
+          tmuxReferences: widget.services?.tmuxReferences,
+          openServers: () => _select(2),
+          openProjects: () => _select(3),
+          openAgents: widget.services == null ? null : _openAgents,
+        ),
         HomePage(
           notifications: widget.services?.notifications,
-          openServers: () => _select(1),
-          openProjects: () => _select(2),
-          openAgents: () => _select(3),
+          openServers: () => _select(2),
+          openProjects: () => _select(3),
+          openDevelopment: () => _select(0),
           openAssistant: _openAssistant,
         ),
         ServersPage(
-          active: selectedIndex == 1,
+          active: selectedIndex == 2,
           profiles: widget.services?.profiles,
           credentials: widget.services?.credentials,
           knownHosts: widget.services?.knownHosts,
@@ -56,11 +79,6 @@ class _NavigationShellState extends State<NavigationShell> {
           connection: widget.services?.connection,
           agents: widget.services?.agents,
           notifications: widget.services?.notifications,
-          active: selectedIndex == 2,
-        ),
-        AgentsPage(
-          coordinator: widget.services?.agents,
-          serverProfiles: widget.services?.profiles,
           active: selectedIndex == 3,
         ),
         SettingsPage(
@@ -72,6 +90,7 @@ class _NavigationShellState extends State<NavigationShell> {
           relayConfig: widget.services?.relayConfig,
           pushRegistration: widget.services?.pushRegistration,
           panelSync: widget.services?.panelSync,
+          transfer: widget.services?.transfer,
         ),
       ];
 
@@ -85,6 +104,10 @@ class _NavigationShellState extends State<NavigationShell> {
         onDestinationSelected: _select,
         destinations: const [
           NavigationDestination(
+              icon: Icon(Icons.auto_awesome_outlined),
+              selectedIcon: Icon(Icons.auto_awesome),
+              label: 'Desarrollo'),
+          NavigationDestination(
               icon: Icon(Icons.space_dashboard_outlined),
               selectedIcon: Icon(Icons.space_dashboard),
               label: 'Home'),
@@ -96,10 +119,6 @@ class _NavigationShellState extends State<NavigationShell> {
               icon: Icon(Icons.folder_outlined),
               selectedIcon: Icon(Icons.folder),
               label: 'Projects'),
-          NavigationDestination(
-              icon: Icon(Icons.smart_toy_outlined),
-              selectedIcon: Icon(Icons.smart_toy),
-              label: 'Agents'),
           NavigationDestination(
               icon: Icon(Icons.tune_outlined),
               selectedIcon: Icon(Icons.tune),

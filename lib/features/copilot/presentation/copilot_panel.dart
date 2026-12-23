@@ -114,20 +114,22 @@ class _CopilotPanelState extends State<CopilotPanel> {
     unawaited(_conversation.ask(widget.service, widget.target, text));
   }
 
-  Future<void> _send(int index, String prompt) async {
-    final error =
-        await _conversation.send(widget.service, widget.target, index, prompt);
+  Future<void> _send(int index, String prompt, [int option = 0]) async {
+    final error = await _conversation
+        .send(widget.service, widget.target, index, prompt, option: option);
     if (!mounted) return;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
         content: Text(error ?? 'Enviado a ${widget.target.agentName}')));
   }
 
-  Future<void> _edit(int index, String prompt) async {
+  Future<void> _edit(int index, String prompt, [int option = 0]) async {
     final edited = await showDialog<String>(
       context: context,
-      builder: (context) => _EditPromptDialog(prompt: prompt),
+      builder: (context) => EditPromptDialog(prompt: prompt),
     );
-    if (edited != null && edited.trim().isNotEmpty) await _send(index, edited);
+    if (edited != null && edited.trim().isNotEmpty) {
+      await _send(index, edited, option);
+    }
   }
 
   Future<void> _copy(String prompt) async {
@@ -309,7 +311,7 @@ class _CopilotPanelState extends State<CopilotPanel> {
 
   Widget _bubble(int index, CopilotMessage message, ColorScheme scheme) {
     final owner = message.role == CopilotRole.owner;
-    final prompt = message.prompt;
+    final choices = message.choices;
     return Align(
       alignment: owner ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(
@@ -331,9 +333,10 @@ class _CopilotPanelState extends State<CopilotPanel> {
                       color: owner
                           ? scheme.onPrimaryContainer
                           : scheme.onSurface)),
-              if (prompt != null) ...[
+              for (var j = 0; j < choices.length; j++) ...[
                 const SizedBox(height: 10),
-                _promptCard(index, prompt, scheme),
+                _promptCard(index, j, choices[j],
+                    choices.length > 1 ? 'Opción ${j + 1}' : null, scheme),
               ],
             ],
           ),
@@ -342,11 +345,18 @@ class _CopilotPanelState extends State<CopilotPanel> {
     );
   }
 
-  Widget _promptCard(int index, String prompt, ColorScheme scheme) {
-    final sent = _conversation.wasSent(index);
+  Widget _promptCard(int index, int option, CopilotOption choice, String? label,
+      ColorScheme scheme) {
+    final prompt = choice.prompt;
+    final suffix = option == 0 ? '$index' : '$index-$option';
+    final sent = _conversation.wasSent(index, option);
     final sending = _conversation.sending;
+    final heading = [
+      label ?? 'Prompt propuesto',
+      if (choice.title != null) choice.title!,
+    ].join(' · ');
     return Container(
-      key: Key('copilot-prompt-$index'),
+      key: Key('copilot-prompt-$suffix'),
       width: double.infinity,
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
@@ -357,7 +367,7 @@ class _CopilotPanelState extends State<CopilotPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Prompt propuesto',
+          Text(heading,
               style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
@@ -368,19 +378,19 @@ class _CopilotPanelState extends State<CopilotPanel> {
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 4, children: [
             FilledButton.icon(
-              key: Key('copilot-send-prompt-$index'),
-              onPressed: sending ? null : () => _send(index, prompt),
+              key: Key('copilot-send-prompt-$suffix'),
+              onPressed: sending ? null : () => _send(index, prompt, option),
               icon: Icon(sent ? Icons.check : Icons.send, size: 18),
               label: Text(sent ? 'Enviado · reenviar' : 'Enviar al agente'),
             ),
             OutlinedButton.icon(
-              key: Key('copilot-edit-prompt-$index'),
-              onPressed: sending ? null : () => _edit(index, prompt),
+              key: Key('copilot-edit-prompt-$suffix'),
+              onPressed: sending ? null : () => _edit(index, prompt, option),
               icon: const Icon(Icons.edit, size: 18),
               label: const Text('Editar y enviar'),
             ),
             TextButton.icon(
-              key: Key('copilot-copy-prompt-$index'),
+              key: Key('copilot-copy-prompt-$suffix'),
               onPressed: () => _copy(prompt),
               icon: const Icon(Icons.copy, size: 18),
               label: const Text('Copiar'),
@@ -392,18 +402,19 @@ class _CopilotPanelState extends State<CopilotPanel> {
   }
 }
 
-/// Edits a proposed prompt before it is sent. The dialog owns its controller
-/// so the text field outlives the close animation.
-class _EditPromptDialog extends StatefulWidget {
-  const _EditPromptDialog({required this.prompt});
+/// Edits a proposed prompt before it is sent (copilot panel and Desarrollo).
+/// The dialog owns its controller so the text field outlives the close
+/// animation.
+class EditPromptDialog extends StatefulWidget {
+  const EditPromptDialog({super.key, required this.prompt});
 
   final String prompt;
 
   @override
-  State<_EditPromptDialog> createState() => _EditPromptDialogState();
+  State<EditPromptDialog> createState() => _EditPromptDialogState();
 }
 
-class _EditPromptDialogState extends State<_EditPromptDialog> {
+class _EditPromptDialogState extends State<EditPromptDialog> {
   late final _controller = TextEditingController(text: widget.prompt);
 
   @override

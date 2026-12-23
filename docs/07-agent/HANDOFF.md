@@ -82,3 +82,29 @@ Docker Desktop was started again for the lab; it auto-started the `news-*` conta
 Follow "Pending signing and delivery steps" in `docs/03-stages/H2_APNS_TESTFLIGHT.md`: Apple Developer Program → App ID with Push → APNs key (.p8) → App Store Connect app + API key → certificate key → Codemagic `app_store_credentials` group → run `ios-unsigned-validation` (first Swift compile) → run `ios-testflight` → install via TestFlight → upgrade the VPS and run `configure-apns.sh` → pair → `apns send-test` → **real alert on the iPhone** (final acceptance).
 
 H2 and the earlier mobile beta rounds are committed (`a52ce4d`, `b4a36a0`, `69492ce`). Both H4 rounds (panel and sync, then deployment and acceptance) are in one commit, and the Windows build with its terminal fixes in the next one (2026-12-21). Both commits were pushed on 2026-12-21 (`e5700f7`, `47eb591`). The prompt copilot round (ADR-026) was committed on 2026-12-23.
+
+
+Desarrollo, device transfer and theme (2026-12-23; ADR-027, ADR-028). Code:
+
+- `lib/features/transfer/`: models with strict validation, crypto (16-character Crockford code, scrypt N = 2^15, AES-256-GCM through pointycastle, now a direct dependency), the service (collect, seal, open, plan, apply, server mailbox in `~/.agentdeck/transfer/`) and the Send and Receive pages, opened from Settings.
+- `lib/features/development/`: the question parser, the models, `DevelopmentService` (a Python program on stdin, `list` and `observe`, the answer with re-read, arrows, verify and Enter, and stop with Escape), `DevelopmentSession` (2.5 s polling while visible, copilot once per finished Claude Code turn), and the tab and live-view pages.
+- The copilot carries up to three `[PROMPT: title]` options. `EditPromptDialog` is public.
+- `lib/app/agentdeck_theme.dart` holds the dark warm theme. The navigation is Desarrollo, Home, Servers, Projects and Settings, with Agents behind Desarrollo's button.
+
+How the owner sets up the iPhone after installing the TestFlight build:
+1. On Windows, Settings › «Pasar configuración a otro dispositivo», then «Preparar paquete». With the VPS connected, «Dejarlo en <servidor>»; otherwise «Copiar paquete». The code shows only on that screen.
+2. On the iPhone, Desarrollo › «Recibir configuración» (also in Settings): «Buscarlo en <servidor>» if the iPhone can already connect, or «Pegar paquete», then the code, «Abrir» and «Importar».
+3. In Desarrollo, «Conectar», then tap the `forja-back` agent.
+
+Facts verified on the VPS (2026-12-23):
+- The owner's two Claude sessions report `idle` and have no conversation file yet, since there was no first message.
+- In the session files, `pid`, `status`, `statusUpdatedAt`, `tmux`, `sessionId` and `cwd` are present.
+- Before the trust prompt is answered, the session file does not exist yet, so the list shows such a session without a status.
+- The live probe left nothing behind: folder, trust entry, conversation folder and session file are all gone.
+
+Known gaps:
+- Desarrollo connects only on a tap.
+- A host key the iPhone has never seen must be approved once in Servers; the transfer brings verified keys.
+- Proposals are automatic only for Claude Code.
+- The parser covers Claude Code's and Codex's current layouts; anything else falls back to the screen and the terminal.
+- `askAssistant` still calls `/usr/local/bin/agentdeck-ai`, which is only in `~/.local/bin` on the VPS (from the previous round).

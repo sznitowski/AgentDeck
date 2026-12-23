@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../shared/scroll_behavior.dart';
+import 'agentdeck_theme.dart';
 import 'app_services.dart';
 import 'navigation_shell.dart';
 
@@ -25,14 +26,7 @@ class _AgentDeckAppState extends State<AgentDeckApp> {
       title: 'AgentDeck',
       debugShowCheckedModeBanner: false,
       scrollBehavior: const AgentDeckScrollBehavior(),
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF536CFF),
-          brightness: Brightness.dark,
-        ),
-        scaffoldBackgroundColor: const Color(0xFF0B1020),
-      ),
+      theme: agentDeckTheme(),
       home: NavigationShell(services: widget.services),
     );
   }

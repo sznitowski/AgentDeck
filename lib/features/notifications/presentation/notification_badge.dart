@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../app/agentdeck_theme.dart';
+
 /// Reusable badge widget showing unread/actionable event counts.
 class NotificationBadge extends StatelessWidget {
   const NotificationBadge({
@@ -17,7 +19,7 @@ class NotificationBadge extends StatelessWidget {
 
     final bgColor = isActionable
         ? const Color(0xFFEF4444) // Red for actionable/critical
-        : const Color(0xFF536CFF); // Blue/Indigo for general unread
+        : AgentDeckColors.primary; // Brand ember for general unread
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -29,8 +31,8 @@ class NotificationBadge extends StatelessWidget {
       child: Text(
         count > 99 ? '99+' : count.toString(),
         textAlign: TextAlign.center,
-        style: const TextStyle(
-          color: Colors.white,
+        style: TextStyle(
+          color: isActionable ? Colors.white : AgentDeckColors.onPrimary,
           fontSize: 10,
           fontWeight: FontWeight.bold,
         ),

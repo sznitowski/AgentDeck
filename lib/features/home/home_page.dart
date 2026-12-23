@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/agentdeck_theme.dart';
 import '../../shared/page_frame.dart';
 import '../notifications/application/notification_coordinator.dart';
 import '../notifications/presentation/notification_center_page.dart';
@@ -10,14 +11,14 @@ class HomePage extends StatefulWidget {
     this.notifications,
     required this.openServers,
     required this.openProjects,
-    required this.openAgents,
+    required this.openDevelopment,
     required this.openAssistant,
   });
 
   final NotificationCoordinator? notifications;
   final VoidCallback openServers;
   final VoidCallback openProjects;
-  final VoidCallback openAgents;
+  final VoidCallback openDevelopment;
   final VoidCallback openAssistant;
 
   @override
@@ -66,16 +67,18 @@ class _HomePageState extends State<HomePage> {
         children: [
           DecoratedBox(
             decoration: BoxDecoration(
-              color: const Color(0xFF19354B),
+              color: AgentDeckColors.surfaceContainerHigh,
               borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: const Color(0xFF38556D)),
+              border: Border.all(
+                  color: AgentDeckColors.primary.withValues(alpha: 0.35)),
             ),
             child: Padding(
               padding: const EdgeInsets.all(20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.hub_outlined, color: Color(0xFF9EDFD3)),
+                  const Icon(Icons.hub_outlined,
+                      color: AgentDeckColors.primary),
                   const SizedBox(height: 12),
                   Text('Tu espacio de trabajo',
                       style: theme.textTheme.titleLarge),
@@ -153,13 +156,14 @@ class _HomePageState extends State<HomePage> {
             title: const Text('3. Trabajá con un agente'),
             children: [
               const Text(
-                'Abrí el proyecto y elegí un agente instalado en ese servidor, '
-                'como Codex o Claude Code. Abrí su terminal para conversar y '
-                'revisar las acciones que te pida aprobar.',
+                'Abrí el proyecto e iniciá un agente instalado en ese '
+                'servidor, como Claude Code o Codex. En Desarrollo lo ves '
+                'trabajar en vivo, respondés sus preguntas con botones y el '
+                'copiloto te propone cómo seguir.',
               ),
               TextButton(
-                  onPressed: widget.openAgents,
-                  child: const Text('Ir a Agents')),
+                  onPressed: widget.openDevelopment,
+                  child: const Text('Ir a Desarrollo')),
             ],
           ),
         ],

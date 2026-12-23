@@ -368,3 +368,62 @@ Alternatives considered:
 - The OpenAI assistant already in the app: it has no access to the agent's session and needs its own key.
 - Reading only the screen: it holds only the visible rows.
 - Letting the copilot answer confirmations or send on its own: rejected by SECURITY_MODEL M5, no automatic approvals.
+
+
+## ADR-027 — Device-to-device configuration transfer: encrypted package and a one-time code
+
+Date: 2026-12-23. Status: accepted. Evidence: `lib/features/transfer/`, `test/transfer_test.dart`.
+
+Context: the owner set up servers, private keys, verified host keys and projects in the Windows app and wants the iPhone to start with the same configuration, without typing keys on the phone ("la idea es que la aplicacion de escritorio que tenemos aqui le pase todas las credenciales"). Panel sync (ADR-022) never carries credentials or host trust, by design.
+
+Decision: Settings › «Pasar configuración a otro dispositivo» builds a bundle with every server (its password, or private key and passphrase, read from secure storage, and its verified host key unless revoked) and every project, valid for 30 minutes. The JSON bundle is sealed with AES-256-GCM. The key comes from scrypt (N = 2^15, r = 8, p = 1; 16-byte random salt; 12-byte random nonce; the header with the KDF parameters is authenticated data) over a one-time code of 16 Crockford base-32 characters (80 bits), generated and shown only on the sending device. The package is text (`AGENTDECK1.` + base64url) and travels one of two ways:
+
+- the owner copies it and pastes it on the other device;
+- the sending device leaves it on the connected server at `~/.agentdeck/transfer/agentdeck-<UTC time>-<8 hex>.txt` (umask 077; earlier packages there are deleted first), and the receiving device fetches it once connected. This route needs a device that can already connect to that server, as the owner's iPhone can.
+
+The code never travels with the package: the owner types it on the receiving device. Opening checks the code (GCM tag), the format version, every field (ids, host names, ports, user names, absolute folders without `..`, repository URLs without credentials, lengths, control characters) and the expiry, then previews what will be added or updated. Importing writes each secret to secure storage (iOS Keychain, this device only, not synchronized) before the profile that points to it, and deletes replaced secrets afterwards. A host key is trusted only where the device has none. A different stored key is kept and reported as a conflict. After an import fetched from the server, the receiving device deletes the package there. scrypt and AES-GCM come from pointycastle, already compiled in through dartssh2 and now a direct dependency, and run in a background isolate.
+
+Consequences: one package carries every server credential of the sending device. Its protection is the 80-bit code: each guess costs an scrypt with 32 MiB of memory, about 0.3 s on a PC. The 30-minute validity is checked by the app on import, not enforced by the cryptography. The mailbox is readable by the owner's Unix account and root on that server, which already hold the owner's access there; without the code a package there is unreadable, and a planted package fails to open with the code shown on the owner's device. The OS clipboard (history, Universal Clipboard) may keep a copied package; it is encrypted, but the code must never go through the same channel.
+
+Alternatives considered:
+- Panel sync with credentials: rejected, since the panel stores no secrets (ADR-022).
+- A QR code from the desktop screen: needs a camera plugin and iOS permissions, and several private keys exceed a comfortable QR size. Possible later.
+- iCloud Keychain: AgentDeck's Keychain items are this-device-only and never synchronized (M1.5).
+- Typing keys on the phone: slow and error-prone, which is why the owner asked.
+
+## ADR-028 — Desarrollo: live agent sessions, answers by explicit taps, supervisor proposals (amends M5 rule 2)
+
+Date: 2026-12-23. Status: accepted. Evidence: `lib/features/development/`, `test/development_test.dart`, `test/development_widget_test.dart`.
+
+Context: the owner wants to develop from the iPhone with minimal participation. They want to watch Claude Code work, have another agent read its answers and propose the next step, and only accept and pick options ("asi solo tenga que aceptar yo y opciones de generar respuestas"), since the phone allows few actions. Asked how the agent's questions should be answered, the owner chose «Botones, siempre toco yo»: the choices appear as buttons, and nothing is accepted without their tap. M5 rule 2 required every approval to be typed in `TerminalPage`.
+
+Decision:
+1. **Session list.** A first tab, Desarrollo, lists the agent sessions on the connected server: tmux sessions named `ad_agent_*`, from any of the owner's devices, and AgentDeck shells (`ad_<16 hex>`) where a live Claude Code process runs. Projects match by folder. A Python program sent on stdin (`python3 - list` or `observe <session>`; nothing is installed) returns JSON under 56,000 bytes: the list, or one session's screen (the pane plus 80 lines of scrollback, at most 8,000 characters) and, for Claude Code, its `status` and the last 80 conversation entries (text clipped to 4,000 characters, tool details to 300, results to 400). It reads the same files as ADR-026: only `~/.claude/sessions/*.json`, skipping files of processes that no longer exist, and that session's conversation file, last 2 MB.
+2. **Live view.** An open session is read every 2.5 s while its page is visible and the app is in the foreground. It shows the conversation or the screen, the state (working, asking, ready) and a box to write to the agent.
+3. **Questions as buttons (amends M5 rule 2).** The app shows a question when the bottom of the screen has at least two choices under a selection cursor (`❯` or `›`), numbered from 1 or followed by a key hint ("enter to confirm", "esc to cancel"), outside the prompt box. It shows the question, the lines above it (such as the command to approve) and one button per choice. A tap answers in four steps, and nothing is confirmed if a check fails:
+   1. capture the screen again and require the same question and choices;
+   2. move the selection with Up or Down;
+   3. capture again and require the cursor on the chosen choice (up to three reads, 350 ms apart);
+   4. press Enter.
+
+   Digits are never sent: in some prompts a digit confirms at once, with no chance to check. Choices that grant permission beyond the request ("don't ask again", "always allow"…) ask for a second confirmation, and so does every answer on a production server. A question the parser cannot read shows a card that points to the screen or the terminal. The copilot never answers questions, and no answer is sent without a tap.
+4. **Supervisor proposals.** The copilot (ADR-026: `claude -p` with the owner's subscription) is asked once per turn, when Claude Code reports `idle`, no question is shown, the agent spoke last, and the transcript's last entry is new. It returns a short summary and one to three options for the next request, each between `[PROMPT: title]` and `[/PROMPT]`. Options show as cards with Enviar and Editar. Sending goes through ADR-026's guarded paste, which pastes nothing while the agent works or asks. Automatic proposals can be turned off per session, and «Proponer» asks on demand. For agents other than Claude Code, proposals are on demand only.
+5. **Stop.** While the agent works and shows no question, «Detener» sends Escape after a confirmation. It is refused when the screen shows a question, where Escape would answer it.
+6. **Terminal for sessions from other devices.** Opening the terminal from Desarrollo records the session on this device (a `TmuxSessionReference`) when another of the owner's devices started it, so this device can attach. Only names matching AgentDeck's patterns are accepted.
+7. **Navigation.** Agents moves behind a button in Desarrollo. The tabs are Desarrollo, Home, Servers, Projects and Settings. Connecting is still an explicit tap, and a host key the device has never seen is approved once in Servers.
+
+Verified on 2026-12-23 on the VPS with Claude Code 2.1.354, running the app's own `DevelopmentService` with its commands forwarded over ssh:
+- `list` found the owner's two Claude sessions (`idle`) and a lab session, and `observe` returned their screens.
+- A throwaway session in an empty folder showed the trust prompt. The parser read the question, two choices, the cursor on the first and the key hint.
+- Down moved the cursor to the second choice, and the app verified it before an Enter that the test held back.
+- Up and Enter answered «No, exit», and the session ended.
+- Nothing remained: no folder, no trust entry in `~/.claude.json`, no conversation folder, no session file.
+
+Consequences: the owner can drive an agent from the phone with taps: read it, answer its questions, pick a proposal and stop it. The decision to accept stays with the owner. The app only types the keys the owner chose, and checks the screen before and after. The parser depends on Claude Code's and Codex's current interface; an unknown layout falls back to the screen view and the terminal. While a session is open (and only then), every 2.5 s the app sends a 7 KB program and reads up to 56 KB. Each automatic proposal is one request on the owner's Claude subscription per finished turn. Sessions are visible to all of the owner's devices; anyone with the owner's SSH access could already attach to them.
+
+Alternatives considered:
+- Answers only in the terminal (the old M5 rule 2): too many precise taps on a phone keyboard; the owner chose buttons.
+- Automatic approvals by the supervisor or a rule list: rejected. The owner accepts each answer, and M5 still forbids automatic approvals.
+- Digit keys: some prompts confirm on the digit itself, before the selection can be checked.
+- Claude Code's permission hooks or SDK: they change how the agent starts on the server and add a channel. tmux works with the sessions that already run.
+- An Anthropic API key for the supervisor: possible later if the subscription's limits bite. The owner chose the subscription.

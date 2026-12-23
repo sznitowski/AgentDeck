@@ -157,6 +157,24 @@ void main() {
       expect(message.prompt, 'Corré los tests y arreglá lo que falle.');
     });
 
+    test('reads up to three titled options, best first', () {
+      final message = parseCopilotReply(RemoteCommandResult(
+          0,
+          claudeJson('Terminó el endpoint.\n\n'
+              '[PROMPT: Tests]\nAgregá tests.\n[/PROMPT]\n'
+              '[PROMPT: Docs]Documentalo.[/PROMPT]\n'
+              '[PROMPT]Revisá el lint.[/PROMPT]\n'
+              '[PROMPT: Extra]No entra.[/PROMPT]'),
+          ''));
+      expect(message.text, 'Terminó el endpoint.');
+      expect(message.options.map((option) => option.title),
+          ['Tests', 'Docs', null]);
+      expect(message.options.map((option) => option.prompt),
+          ['Agregá tests.', 'Documentalo.', 'Revisá el lint.']);
+      expect(message.prompt, 'Agregá tests.');
+      expect(message.choices, hasLength(copilotMaxOptions));
+    });
+
     test('a reply without a prompt block has no prompt', () {
       final message = parseCopilotReply(
           RemoteCommandResult(0, claudeJson('Todavía está trabajando.'), ''));

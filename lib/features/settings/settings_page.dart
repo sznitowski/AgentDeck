@@ -11,6 +11,8 @@ import '../notifications/domain/relay_config_repository.dart';
 import '../notifications/presentation/notification_settings_page.dart';
 import '../panel_sync/application/panel_sync_service.dart';
 import '../panel_sync/presentation/panel_sync_page.dart';
+import '../transfer/application/transfer_service.dart';
+import '../transfer/presentation/transfer_pages.dart';
 
 /// Settings hub. Services are injected by the app shell (the same instances the
 /// bootstrap composed); nothing is created here.
@@ -25,6 +27,7 @@ class SettingsPage extends StatelessWidget {
     this.relayConfig,
     this.pushRegistration,
     this.panelSync,
+    this.transfer,
   });
 
   final PushNotificationService? pushService;
@@ -35,6 +38,7 @@ class SettingsPage extends StatelessWidget {
   final RelayConfigRepository? relayConfig;
   final PushRegistrationService? pushRegistration;
   final PanelSyncService? panelSync;
+  final TransferService? transfer;
 
   bool get _notificationsAvailable =>
       pushService != null &&
@@ -67,6 +71,39 @@ class SettingsPage extends StatelessWidget {
       title: 'Settings',
       subtitle: 'Security and connection preferences',
       child: Column(children: [
+        Card(
+          child: ListTile(
+            key: const Key('settings-transfer-send'),
+            leading: const Icon(Icons.phonelink_lock_outlined),
+            title: const Text('Pasar configuración a otro dispositivo'),
+            subtitle: Text(transfer != null
+                ? 'Servidores, claves y proyectos, cifrados con un código'
+                : 'Unavailable: app services are not initialized'),
+            trailing: const Icon(Icons.chevron_right),
+            enabled: transfer != null,
+            onTap: transfer == null
+                ? null
+                : () => Navigator.of(context).push(MaterialPageRoute<void>(
+                    builder: (_) => SendConfigurationPage(service: transfer!))),
+          ),
+        ),
+        Card(
+          child: ListTile(
+            key: const Key('settings-transfer-receive'),
+            leading: const Icon(Icons.install_mobile_outlined),
+            title: const Text('Recibir configuración'),
+            subtitle: Text(transfer != null
+                ? 'Desde la app de otro dispositivo, como la de Windows'
+                : 'Unavailable: app services are not initialized'),
+            trailing: const Icon(Icons.chevron_right),
+            enabled: transfer != null,
+            onTap: transfer == null
+                ? null
+                : () => Navigator.of(context).push(MaterialPageRoute<void>(
+                    builder: (_) =>
+                        ReceiveConfigurationPage(service: transfer!))),
+          ),
+        ),
         Card(
           child: ListTile(
             key: const Key('settings-panel-sync'),

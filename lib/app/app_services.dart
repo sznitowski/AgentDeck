@@ -34,6 +34,7 @@ import '../features/servers/domain/server_profile_repository.dart';
 import '../features/servers/infrastructure/file_server_profile_repository.dart';
 import '../features/tmux/domain/tmux_models.dart';
 import '../features/tmux/infrastructure/file_tmux_session_repository.dart';
+import '../features/transfer/application/transfer_service.dart';
 
 import '../core/domain/installation_identity.dart';
 import '../core/infrastructure/file_installation_identity_repository.dart';
@@ -67,6 +68,7 @@ class AgentDeckServices {
     required this.relayConfig,
     required this.pushRegistration,
     required this.panelSync,
+    required this.transfer,
   });
 
   final ServerProfileRepository profiles;
@@ -89,6 +91,7 @@ class AgentDeckServices {
   final RelayConfigRepository relayConfig;
   final PushRegistrationService pushRegistration;
   final PanelSyncService panelSync;
+  final TransferService transfer;
 
   static Future<AgentDeckServices> bootstrap({
     Directory? directory,
@@ -222,6 +225,13 @@ class AgentDeckServices {
         links: panelLinks,
         servers: profiles,
         projects: projects,
+      ),
+      transfer: TransferService(
+        servers: profiles,
+        projects: projects,
+        credentials: credentials,
+        knownHosts: hosts,
+        connection: connection,
       ),
     );
   }

@@ -20,7 +20,7 @@ class CopilotConversation extends ChangeNotifier {
   static void resetAll() => _open.clear();
 
   final List<CopilotMessage> _messages = [];
-  final Set<int> _sent = {};
+  final Set<String> _sent = {};
   bool _busy = false;
   bool _sending = false;
   String? _error;
@@ -30,8 +30,8 @@ class CopilotConversation extends ChangeNotifier {
   bool get sending => _sending;
   String? get error => _error;
 
-  /// Whether the prompt of message [index] was already sent to the agent.
-  bool wasSent(int index) => _sent.contains(index);
+  /// Whether option [option] of message [index] was already sent.
+  bool wasSent(int index, [int option = 0]) => _sent.contains('$index/$option');
 
   Future<void> ask(
       CopilotService service, CopilotTarget target, String request) async {
@@ -64,16 +64,17 @@ class CopilotConversation extends ChangeNotifier {
     await ask(service, target, last.text);
   }
 
-  /// Sends [prompt] (possibly edited by the owner) for message [index].
-  /// Returns null on success, or the message to show.
-  Future<String?> send(CopilotService service, CopilotTarget target, int index,
-      String prompt) async {
+  /// Sends [prompt] (possibly edited by the owner) for option [option] of
+  /// message [index]. Returns null on success, or the message to show.
+  Future<String?> send(
+      CopilotService service, CopilotTarget target, int index, String prompt,
+      {int option = 0}) async {
     if (_sending) return null;
     _sending = true;
     notifyListeners();
     try {
       await service.sendToAgent(target, prompt);
-      _sent.add(index);
+      _sent.add('$index/$option');
       return null;
     } on CopilotFailure catch (failure) {
       return copilotFailureMessage(failure);
