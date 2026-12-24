@@ -1,28 +1,48 @@
+import 'dart:math';
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
-/// Delivers the text that Windows types into the terminal.
+/// Turns what a keyboard types into what the shell must receive.
 ///
-/// xterm 4.0.0 opens its text input connection without a view id, which
-/// Flutter's Windows engine refuses, so on Windows the terminal view runs with
-/// `hardwareKeyboardOnly`. In that mode xterm types the character of each key
-/// event itself, and that goes wrong for text that Windows composes: a dead
-/// accent key reports its accent, so ´ then o typed "´ó", and Alt+126 sends ~
-/// with no key event of its own, so it was lost.
+/// xterm 4.0.0 opens a text input connection of its own, which fails in two
+/// platforms, so its view runs with `hardwareKeyboardOnly` and this widget
+/// opens the connection instead, while [focusNode] has focus and [enabled] is
+/// true.
 ///
-/// This widget opens the connection itself, with the view id, while
-/// [focusNode] has focus and [enabled] is true. The key filter that [builder]
-/// passes to the terminal view leaves the key events that type text
-/// unhandled, so the engine sends their text here, as it does for text
-/// fields. Enter, Backspace, the arrows, and Ctrl or Alt shortcuts stay with
-/// xterm. AltGr arrives as Ctrl+Alt, so AltGr text such as @ or ~ comes here
-/// too.
+/// **iPhone** ([touch]). The on-screen keyboard sends no key events: it only
+/// edits the text that the app holds.
+/// - Delete removes the character before the cursor. xterm leaves its text
+///   empty after each letter, so there was nothing to remove and iOS reported
+///   nothing. Here some [_padding] always comes before the typed text.
+/// - Return inserts a line feed. xterm typed it as is, but a terminal's Enter
+///   is a carriage return: a line feed is Ctrl+J, which Claude Code takes as a
+///   new line in the message. Here a line feed alone is an Enter.
+/// - The corrector, the predictions and dictation replace text that was
+///   already typed. The words typed since the last Enter are kept, so a
+///   replacement becomes the deletions and the text that lead to it.
+///
+/// **Windows.** The engine refuses a connection without a view id. Typing by
+/// key events instead goes wrong for text that Windows composes: a dead accent
+/// key reports its accent, so ´ then o typed "´ó", and Alt+126 sends ~ with no
+/// key event of its own.
+///
+/// The key filter that [builder] passes to the terminal view leaves the key
+/// events that type text unhandled, so the engine sends their text here, as it
+/// does for text fields. With a physical keyboard, Enter, Backspace, the
+/// arrows, and Ctrl or Alt shortcuts stay with xterm. AltGr arrives as
+/// Ctrl+Alt, so AltGr text such as @ or ~ comes here too.
 class TerminalTextInput extends StatefulWidget {
   const TerminalTextInput(
       {super.key,
       required this.focusNode,
       required this.enabled,
-      required this.onText,
+      this.touch = false,
+      this.corrections = false,
+      required this.onEdit,
+      required this.onEnter,
+      required this.onPaste,
       required this.builder});
 
   /// The terminal view's focus node.
@@ -31,8 +51,21 @@ class TerminalTextInput extends StatefulWidget {
   /// Whether the terminal accepts input.
   final bool enabled;
 
-  /// Receives the typed text, ready to send to the shell.
-  final ValueChanged<String> onText;
+  /// Whether the text comes from an on-screen keyboard.
+  final bool touch;
+
+  /// Whether the keyboard may correct and predict words. It helps to write to
+  /// an agent and gets in the way of a command or a password.
+  final bool corrections;
+
+  /// Asks to delete that many characters before the cursor and type the text.
+  final void Function(int deletions, String text) onEdit;
+
+  final VoidCallback onEnter;
+
+  /// Receives text with line breaks that arrived at once: pasted or dictated,
+  /// so its breaks are not Enters.
+  final ValueChanged<String> onPaste;
 
   /// Builds the terminal view, which must use the given key filter as its
   /// `onKeyEvent`.
@@ -40,18 +73,37 @@ class TerminalTextInput extends StatefulWidget {
       BuildContext context, FocusOnKeyEventCallback onKeyEvent) builder;
 
   @override
-  State<TerminalTextInput> createState() => _TerminalTextInputState();
+  State<TerminalTextInput> createState() => TerminalTextInputState();
 }
 
-class _TerminalTextInputState extends State<TerminalTextInput>
+class TerminalTextInputState extends State<TerminalTextInput>
     with TextInputClient
     implements DeltaTextInputClient {
-  static const _empty =
-      TextEditingValue(selection: TextSelection.collapsed(offset: 0));
+  /// Something to delete when nothing typed is left, such as a command from
+  /// the history. Long, because each refill interrupts a held Delete.
+  static final _padding = ' ' * 200;
+
+  /// Most characters that one step of a held Delete removes from the padding.
+  /// iOS may take it as one long word.
+  static const _paddingStep = 5;
+
+  /// How much typed text is kept for the corrector.
+  static const _maxKept = 1000;
 
   TextInputConnection? _connection;
-  TextEditingValue _value = _empty;
+
+  /// The text the platform should have.
+  TextEditingValue _value = TextEditingValue.empty;
+
+  /// The text before the current composition, which the shell has not received.
+  String? _beforeComposing;
   int? _viewId;
+  PointerDownEvent? _tap;
+
+  TextEditingValue get _start => _collapsed(widget.touch ? _padding : '');
+
+  static TextEditingValue _collapsed(String text) => TextEditingValue(
+      text: text, selection: TextSelection.collapsed(offset: text.length));
 
   @override
   void initState() {
@@ -73,6 +125,10 @@ class _TerminalTextInputState extends State<TerminalTextInput>
       oldWidget.focusNode.removeListener(_sync);
       widget.focusNode.addListener(_sync);
     }
+    if (oldWidget.corrections != widget.corrections && _open) {
+      // Replaces the open connection without hiding the keyboard.
+      _attach();
+    }
     _sync();
   }
 
@@ -87,26 +143,57 @@ class _TerminalTextInputState extends State<TerminalTextInput>
 
   void _sync() {
     if (widget.enabled && widget.focusNode.hasFocus) {
-      if (_open) return;
-      _value = _empty;
-      _connection = TextInput.attach(
-          this,
-          TextInputConfiguration(
-              viewId: _viewId,
-              inputAction: TextInputAction.none,
-              autocorrect: false,
-              enableSuggestions: false,
-              enableIMEPersonalizedLearning: false,
-              enableDeltaModel: true))
-        ..setEditingState(_value);
+      if (!_open) _attach();
     } else {
       _close();
     }
   }
 
+  void _attach() {
+    _beforeComposing = null;
+    _value = _start;
+    final connection = _connection = TextInput.attach(
+        this,
+        TextInputConfiguration(
+            viewId: _viewId,
+            // On iOS any other action arrives before the text typed just
+            // before it. This one comes as a line feed, in order.
+            inputAction:
+                widget.touch ? TextInputAction.newline : TextInputAction.none,
+            keyboardAppearance: Brightness.dark,
+            autocorrect: widget.corrections,
+            enableSuggestions: widget.corrections,
+            smartDashesType: SmartDashesType.disabled,
+            smartQuotesType: SmartQuotesType.disabled,
+            enableIMEPersonalizedLearning: false,
+            enableDeltaModel: true))
+      ..setEditingState(_value);
+    if (widget.touch) connection.show();
+  }
+
   void _close() {
     if (_open) _connection!.close();
     _connection = null;
+  }
+
+  /// Shows the on-screen keyboard, also if it was dismissed.
+  void _showKeyboard() {
+    if (!widget.enabled) return;
+    if (_open) {
+      _connection!.show();
+    } else {
+      widget.focusNode.requestFocus();
+      _sync();
+    }
+  }
+
+  /// Forgets the typed text, because the shell's cursor is no longer after it.
+  /// To be called when anything else than this widget types.
+  void forget() {
+    _beforeComposing = null;
+    if (_value == _start) return;
+    _value = _start;
+    if (_open) _connection!.setEditingState(_value);
   }
 
   /// Leaves a key event that types text to the text input, as long as the
@@ -118,58 +205,125 @@ class _TerminalTextInputState extends State<TerminalTextInput>
     if (character == null ||
         character.isEmpty ||
         character.runes.any((rune) => rune < 0x20 || rune == 0x7f)) {
-      return KeyEventResult.ignored;
+      return _leaveToXterm(event);
     }
     final keyboard = HardwareKeyboard.instance;
     if (keyboard.isMetaPressed ||
         keyboard.isControlPressed != keyboard.isAltPressed) {
-      return KeyEventResult.ignored;
+      return _leaveToXterm(event);
     }
     // Not handled, and not offered to the widgets above either, so the engine
     // sends the text to the connection.
     return KeyEventResult.skipRemainingHandlers;
   }
 
-  static bool _composing(TextEditingValue value) => value.composing.isValid;
+  static final _modifiers = {
+    LogicalKeyboardKey.shiftLeft,
+    LogicalKeyboardKey.shiftRight,
+    LogicalKeyboardKey.controlLeft,
+    LogicalKeyboardKey.controlRight,
+    LogicalKeyboardKey.altLeft,
+    LogicalKeyboardKey.altRight,
+    LogicalKeyboardKey.metaLeft,
+    LogicalKeyboardKey.metaRight,
+    LogicalKeyboardKey.capsLock,
+  };
 
-  static String _committed(TextEditingValue value) => _composing(value)
-      ? value.text.substring(0, value.composing.start)
-      : value.text;
+  KeyEventResult _leaveToXterm(KeyEvent event) {
+    // While composing, the key belongs to the composition.
+    if (_beforeComposing != null) return KeyEventResult.skipRemainingHandlers;
+    if (!_modifiers.contains(event.logicalKey)) forget();
+    return KeyEventResult.ignored;
+  }
 
-  /// Sends the text that [next] commits beyond the current value. Once
-  /// nothing is being composed the platform's copy is emptied again, so it
-  /// never grows; a dead key or an IME keeps it while composing.
-  void _accept(TextEditingValue next) {
-    final sent = _committed(_value);
-    final committed = _committed(next);
-    if (committed.length > sent.length && committed.startsWith(sent)) {
-      widget.onText(committed.substring(sent.length));
+  static final _lineBreak = RegExp(r'[\r\n]');
+
+  /// Sends what changed from [before] to [after].
+  void _send(String before, String after) {
+    if (before == after) return;
+    var kept = 0;
+    for (final (a, b) in _pairs(before.characters, after.characters)) {
+      if (a != b) break;
+      kept += a.length;
     }
-    if (_composing(next) || next.text.isEmpty) {
-      _value = next;
+    final padding = widget.touch ? before.length - before.trimLeft().length : 0;
+    final fromPadding = max(0, padding - kept);
+    final deletions = min(fromPadding, _paddingStep) +
+        before.substring(max(kept, padding)).characters.length;
+    final text = after.substring(kept);
+    if (!text.contains(_lineBreak)) {
+      widget.onEdit(deletions, text);
+      return;
+    }
+    if (deletions > 0) widget.onEdit(deletions, '');
+    text == '\n' ? widget.onEnter() : widget.onPaste(text);
+  }
+
+  static Iterable<(String, String)> _pairs(
+      Iterable<String> a, Iterable<String> b) sync* {
+    final (i, j) = (a.iterator, b.iterator);
+    while (i.moveNext() && j.moveNext()) {
+      yield (i.current, j.current);
+    }
+  }
+
+  /// Takes a change of the platform's text from [before] to [next].
+  void _accept(String before, TextEditingValue next) {
+    if (next.composing.isValid) {
+      _beforeComposing ??= before;
     } else {
-      _value = _empty;
-      _connection?.setEditingState(_empty);
+      _send(_beforeComposing ?? before, next.text);
+      _beforeComposing = null;
+    }
+  }
+
+  /// Decides whether the platform's text, which was [before] long, can stay or
+  /// must start again.
+  void _settle(int before) {
+    if (_beforeComposing != null) return;
+    final text = _value.text;
+    final keeps = widget.touch &&
+        text.length >= _padding.length ~/ 2 &&
+        text.length <= _padding.length + _maxKept &&
+        !text.contains(_lineBreak) &&
+        // Without corrections a finished word is not needed, and without it
+        // iOS cannot turn two spaces into a full stop.
+        (widget.corrections ||
+            text.length <= max(before, _padding.length) ||
+            !text.endsWith(' '));
+    if (!keeps) {
+      _value = _start;
+      _connection?.setEditingState(_value);
+    } else if (_value.selection !=
+        TextSelection.collapsed(offset: text.length)) {
+      // The shell's cursor does not follow this one.
+      _value = _collapsed(text);
+      _connection?.setEditingState(_value);
     }
   }
 
   @override
   void updateEditingValueWithDeltas(List<TextEditingDelta> textEditingDeltas) {
+    final before = _value.text.length;
     for (final delta in textEditingDeltas) {
-      if (delta.oldText == _value.text) {
-        _accept(delta.apply(_value));
-      } else if (delta is TextEditingDeltaInsertion &&
-          !delta.composing.isValid) {
-        // The engine made this delta before it applied the last reset, which
-        // only happens when keys arrive faster than the reset; its inserted
-        // text has not been sent yet.
-        widget.onText(delta.textInserted);
-      }
+      final next = delta.apply(TextEditingValue(text: delta.oldText));
+      // Otherwise the platform made this change before it applied our last
+      // text. It counts, but that text is about to replace it.
+      final current = delta.oldText == _value.text;
+      // First, because what follows may ask to [forget] it.
+      if (current) _value = next;
+      _accept(delta.oldText, next);
     }
+    _settle(before);
   }
 
   @override
-  void updateEditingValue(TextEditingValue value) => _accept(value);
+  void updateEditingValue(TextEditingValue value) {
+    final before = _value.text;
+    _value = value;
+    _accept(before, value);
+    _settle(before.length);
+  }
 
   @override
   TextEditingValue? get currentTextEditingValue => _value;
@@ -192,9 +346,26 @@ class _TerminalTextInputState extends State<TerminalTextInput>
   @override
   void connectionClosed() {
     _connection = null;
-    _value = _empty;
+    _beforeComposing = null;
   }
 
   @override
-  Widget build(BuildContext context) => widget.builder(context, _filterKey);
+  Widget build(BuildContext context) {
+    final view = widget.builder(context, _filterKey);
+    if (!widget.touch) return view;
+    // xterm 4.0.0 has a callback for taps but never calls it.
+    return Listener(
+      onPointerDown: (event) => _tap = event,
+      onPointerUp: (event) {
+        final down = _tap;
+        if (down != null &&
+            down.pointer == event.pointer &&
+            event.timeStamp - down.timeStamp < kLongPressTimeout &&
+            (event.position - down.position).distance < kTouchSlop) {
+          _showKeyboard();
+        }
+      },
+      child: view,
+    );
+  }
 }

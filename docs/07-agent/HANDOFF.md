@@ -1,5 +1,9 @@
 # Handoff
 
+## Check on the iPhone: terminal keyboard (2026-12-24, ADR-031)
+
+In a plain terminal and in Claude Code: type, delete, hold Delete, Return; accept a correction and a prediction; dictate; paste one and several lines; `sudo -k; sudo true` with its password; every key of the bar; hide the keyboard and tap the terminal. In Desarrollo, Return sends.
+
 ## Private mobile beta
 
 The owner opened the signed build 0.1.0 (3) on iPhone. The requested follow-up adds a setup guide, OpenAI over the current SSH connection, Codemagic beta tags and an opt-in production deployment workflow. See [H3 mobile beta](../03-stages/H3_MOBILE_PRIVATE_BETA.md) for account and server configuration. A real APNs notification still needs device verification.

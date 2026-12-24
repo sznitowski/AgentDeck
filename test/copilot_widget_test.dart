@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/ios_keyboard.dart';
+
 class FakeCopilotService implements CopilotService {
   final asked = <String>[];
   final sent = <String>[];
@@ -85,6 +87,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(service.sent, ['Corré npm run lint']);
   });
+
+  testWidgets('on the iPhone, Delete deletes and Return asks', (tester) async {
+    final keyboard = IosKeyboard(tester);
+    final service = await showPanel(tester);
+    await tester.tap(find.byKey(const Key('copilot-input')));
+    await tester.pump();
+    await keyboard.type('resumíx');
+    await keyboard.delete();
+    await keyboard.enter();
+    await tester.pumpAndSettle();
+    expect(service.asked, ['resumí']);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('a failure shows its message and retries the same request',
       (tester) async {

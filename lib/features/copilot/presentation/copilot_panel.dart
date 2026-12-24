@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../shared/chat_return.dart';
 import '../application/copilot_conversation.dart';
 import '../application/copilot_service.dart';
 import '../domain/copilot_models.dart';
@@ -139,18 +140,6 @@ class _CopilotPanelState extends State<CopilotPanel> {
         ?.showSnackBar(const SnackBar(content: Text('Prompt copiado')));
   }
 
-  KeyEventResult _inputKey(FocusNode node, KeyEvent event) {
-    // On a computer keyboard Enter sends and Shift+Enter adds a line.
-    if (event is KeyDownEvent &&
-        (event.logicalKey == LogicalKeyboardKey.enter ||
-            event.logicalKey == LogicalKeyboardKey.numpadEnter) &&
-        !HardwareKeyboard.instance.isShiftPressed) {
-      _submit();
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
-  }
-
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -213,14 +202,18 @@ class _CopilotPanelState extends State<CopilotPanel> {
           padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
           child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
             Expanded(
-              child: Focus(
-                onKeyEvent: _inputKey,
+              child: ChatReturn(
+                onSend: _submit,
                 child: TextField(
                   key: const Key('copilot-input'),
                   controller: _input,
                   minLines: 1,
                   maxLines: 5,
                   maxLength: copilotMaxRequestChars,
+                  textInputAction: chatReturnAction,
+                  keyboardType: TextInputType.multiline,
+                  onEditingComplete: () {},
+                  onSubmitted: (_) => _submit(),
                   textCapitalization: TextCapitalization.sentences,
                   decoration: const InputDecoration(
                     hintText: 'Contale al copiloto qué querés lograr…',

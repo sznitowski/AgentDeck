@@ -1,5 +1,9 @@
 # Current stage
 
+**Terminal keyboard on the iPhone (2026-12-24, branch `forja`):** Delete did nothing and Return did not send. AgentDeck now has its own text input there, with a fixed bar of large keys (Enter and Borrar always in sight), and Return sends in the Desarrollo and copilot boxes. Causes and decisions in ADR-031.
+
+Checks run on Linux: dart format, `flutter analyze` (0 issues), `flutter test` (504 passed, 2 opt-in skipped), Python (171 OK), push lab A–Q and `git diff --check`: all passed. The tests imitate the iPhone keyboard from the engine's source; the old input failed with the reported bug under them. The bytes were also sent to a real bash, a real hidden password prompt and Claude Code (without an account). Not verified: the iOS build and an iPhone, so neither the real corrector, dictation nor a held Delete.
+
 **Forja easier to use (2026-12-24, branch `forja`):** a project and its first request are created in one step; the last task is a block whose colour says whether the agent works, finished or failed; a failed or stopped task can be asked again; a finished one leads to its site; and example requests, wider buttons and an inviting empty list help to start. It keeps the app's theme and components. The project description is no longer asked for on creation (it is edited in Forja's web).
 
 Checks run on Linux: dart format, `flutter analyze` (0 issues), `flutter test` (472 passed, 2 opt-in skipped; 2 new), Python (171 OK), push lab A–Q and `git diff --check`: all passed. `test/forja_e2e_test.dart` passed against a throwaway Forja and relay. Screens compared before and after as images rendered by `flutter test`. Not verified: the iOS build and an iPhone.

@@ -470,3 +470,25 @@ Alternatives considered:
 - Opening the site in Safari: leaves the app, and needs Forja's password there.
 - Sending the token as a header of the first request: the page's other requests would not carry it.
 - Forja talking to Apple directly: a second copy of the key and of the paired phones.
+
+## ADR-031 — Terminal: AgentDeck's own text input on the iPhone
+
+Date: 2026-12-24. Status: accepted, not yet verified on an iPhone. Evidence: `lib/features/terminal/terminal_text_input.dart`, `lib/features/terminal/terminal_key_bar.dart`, `test/terminal_ios_keyboard_test.dart`, `test/support/ios_keyboard.dart`.
+
+Context: on the iPhone, Delete did nothing in the terminal and Return did not send. The on-screen keyboard sends no key events; it edits a text that the app holds.
+- xterm 4.0.0 empties that text after each letter. With nothing before the cursor, `FlutterTextInputPlugin.mm` reports no change for Delete.
+- Return inserts a line feed, which xterm sent as is (0x0A). A terminal's Enter is a carriage return (0x0D). bash accepts both, but Claude Code takes a line feed as a new line in the message.
+
+Decision:
+1. **The iPhone uses `TerminalTextInput`**, as Windows does since ADR-024, and xterm stays unmodified (ADR-010). Keys of a physical keyboard still go through xterm.
+2. **The text is never empty.** 200 spaces precede what is typed, refilled when half is used, so a held Delete goes on. Words typed since the last Enter are kept, so a correction, prediction or dictation becomes the deletions and text that lead to it. They are forgotten when another key, a paste or Enter moves the shell's cursor.
+3. **A line feed alone is Enter.** Text with line breaks that arrives at once is a paste: bracketed if the program asks for it, and without escape characters, which could end the paste early.
+4. **The corrector is on in an agent's terminal, off in a plain one**, where it would change commands, and always off while the cursor's line asks for a password. The key bar's menu changes it.
+5. **The key bar** has two fixed rows of 44-point keys: Esc, Tab, Ctrl+C, Borrar, Enter; the arrows, Pegar and a menu (Ctrl for the next key, copy, corrector). Borrar and the arrows repeat while held.
+6. **In the Desarrollo and copilot boxes Return sends on the iPhone.** They never had the Delete problem, since they are ordinary text fields, but Return only added a line. On a computer Enter sends and Shift+Enter adds a line.
+
+Consequences: line breaks in a chat message can only be pasted on the iPhone. When a held Delete starts to take words from the padding, each step deletes at most 5 characters. The tests imitate the engine from its source; a Flutter upgrade needs another look at it.
+
+Alternatives considered:
+- xterm's `deleteDetection`: keeps two spaces and still resets after each letter, so corrections and Return stay broken.
+- Only adding buttons: leaves the keyboard broken.

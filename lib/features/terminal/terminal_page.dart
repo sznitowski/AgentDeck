@@ -14,6 +14,7 @@ import '../copilot/domain/copilot_models.dart';
 import '../copilot/presentation/copilot_panel.dart';
 import 'application/terminal_controller.dart';
 import 'terminal_output_filter.dart';
+import 'terminal_key_bar.dart';
 import 'terminal_text_input.dart';
 import '../tmux/application/tmux_service.dart';
 import '../tmux/domain/tmux_models.dart';
@@ -39,10 +40,25 @@ bool keyToolbarVisibleByDefault(TargetPlatform platform) => switch (platform) {
 /// travel as key events, still did. On Windows xterm runs with
 /// `hardwareKeyboardOnly` and [TerminalTextInput] opens the connection with
 /// the view id, so Windows delivers typed text, dead-key accents, AltGr
-/// characters and Alt codes the way it does to text fields. Phones keep
-/// xterm's connection: their on-screen keyboard needs it.
+/// characters and Alt codes the way it does to text fields.
+///
+/// On the iPhone, xterm's connection opens but loses Delete and turns Return
+/// into a line feed; see [TerminalTextInput].
 bool terminalReplacesXtermTextInput(TargetPlatform platform) =>
-    platform == TargetPlatform.windows;
+    platform == TargetPlatform.windows || platform == TargetPlatform.iOS;
+
+/// Whether [line], where the cursor is, asks for a password: the keyboard must
+/// not correct it.
+bool asksForPassword(String line) => _passwordPrompt.hasMatch(line);
+
+final _passwordPrompt = RegExp(
+    r'(password|passphrase|contraseña|clave)[^:]*:\s*$',
+    caseSensitive: false);
+
+/// Pasted text as a terminal sends it: a carriage return per line, and no
+/// escape sequences, which could end the paste early and run what follows.
+String terminalPasteText(String text) =>
+    text.replaceAll(RegExp(r'\r\n|\n'), '\r').replaceAll('\x1b', '');
 
 /// Terminal shortcuts for [platform], or null to keep xterm's defaults.
 ///
@@ -113,7 +129,13 @@ class _TerminalPageState extends State<TerminalPage> {
   StreamSubscription<String>? _outputSubscription;
   StreamSubscription<TerminalStatus>? _statusSubscription;
   TerminalStatus _status = TerminalStatus.opening;
+  final _input = GlobalKey<TerminalTextInputState>();
   bool _ctrl = false;
+
+  /// Whether the phone's keyboard corrects words: from the start only when
+  /// writing to an agent.
+  late bool _corrections = widget.copilot != null;
+  bool _password = false;
   bool _toolbarVisible = keyToolbarVisibleByDefault(defaultTargetPlatform);
   String? _errorCategory;
   bool _copilotOpen = false;
@@ -139,8 +161,15 @@ class _TerminalPageState extends State<TerminalPage> {
       onResize: (columns, rows, _, __) =>
           _connectionTerminal.resize(columns, rows),
     );
-    _outputSubscription = _connectionTerminal.output
-        .listen((data) => _terminal.write(_outputFilter.filter(data)));
+    _outputSubscription = _connectionTerminal.output.listen((data) {
+      _terminal.write(_outputFilter.filter(data));
+      final buffer = _terminal.buffer;
+      final password =
+          asksForPassword(buffer.lines[buffer.absoluteCursorY].toString());
+      if (password != _password && mounted) {
+        setState(() => _password = password);
+      }
+    });
     _statusSubscription = _connectionTerminal.statuses.listen((status) {
       if (mounted) setState(() => _status = status);
     });
@@ -211,18 +240,42 @@ class _TerminalPageState extends State<TerminalPage> {
     await _connectionTerminal.send(data);
   }
 
-  void _key(xterm.TerminalKey key) {
-    _terminal.keyInput(key, ctrl: _ctrl);
+  /// A key of the toolbar.
+  void _key(xterm.TerminalKey key, {bool ctrl = false}) {
+    _input.currentState?.forget();
+    _terminal.keyInput(key, ctrl: ctrl || _ctrl);
     if (_ctrl) setState(() => _ctrl = false);
+    _scrollToPrompt();
   }
 
-  /// Types [text] from [TerminalTextInput] and, as xterm does for its own
-  /// typing, scrolls back down to the prompt.
-  void _typeText(String text) {
-    _terminal.textInput(text);
+  /// As xterm does for its own typing.
+  void _scrollToPrompt() {
     if (_terminalScroll.hasClients) {
       _terminalScroll.jumpTo(_terminalScroll.position.maxScrollExtent);
     }
+  }
+
+  void _edit(int deletions, String text) {
+    for (var i = 0; i < deletions; i++) {
+      _terminal.keyInput(xterm.TerminalKey.backspace);
+    }
+    if (text.isNotEmpty) {
+      // With Ctrl on, the shell gets a shortcut and not this text.
+      if (_ctrl) _input.currentState?.forget();
+      _terminal.textInput(text);
+    }
+    _scrollToPrompt();
+  }
+
+  void _enter() {
+    _terminal.keyInput(xterm.TerminalKey.enter);
+    _scrollToPrompt();
+  }
+
+  void _pasteText(String text) {
+    _input.currentState?.forget();
+    _terminal.paste(terminalPasteText(text));
+    _scrollToPrompt();
   }
 
   Future<void> _copy() async {
@@ -237,7 +290,7 @@ class _TerminalPageState extends State<TerminalPage> {
     final value = await Clipboard.getData(Clipboard.kTextPlain);
     final text = value?.text;
     if (text == null || text.isEmpty || !mounted) return;
-    _terminal.paste(text);
+    _pasteText(text);
   }
 
   @override
@@ -341,40 +394,29 @@ class _TerminalPageState extends State<TerminalPage> {
             child: TextSelectionScrollConfiguration(
                 child: terminalReplacesXtermTextInput(defaultTargetPlatform)
                     ? TerminalTextInput(
+                        key: _input,
                         focusNode: _terminalFocus,
                         enabled: active,
-                        onText: _typeText,
+                        touch: defaultTargetPlatform == TargetPlatform.iOS,
+                        corrections: _corrections && !_password,
+                        onEdit: _edit,
+                        onEnter: _enter,
+                        onPaste: _pasteText,
                         builder: (context, onKeyEvent) =>
                             _terminalView(active, onKeyEvent: onKeyEvent))
                     : _terminalView(active))),
         if (active && _toolbarVisible)
-          SafeArea(
-              top: false,
-              child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(children: [
-                    _button('Esc', () => _key(xterm.TerminalKey.escape)),
-                    _button('Tab', () => _key(xterm.TerminalKey.tab)),
-                    _button('Ctrl', () => setState(() => _ctrl = !_ctrl),
-                        selected: _ctrl),
-                    _button('↑', () => _key(xterm.TerminalKey.arrowUp)),
-                    _button('↓', () => _key(xterm.TerminalKey.arrowDown)),
-                    _button('←', () => _key(xterm.TerminalKey.arrowLeft)),
-                    _button('→', () => _key(xterm.TerminalKey.arrowRight)),
-                    _button('Copy', _copy),
-                    _button('Paste', _paste),
-                  ]))),
+          TerminalKeyBar(
+            onKey: _key,
+            onInterrupt: () => _key(xterm.TerminalKey.keyC, ctrl: true),
+            onPaste: _paste,
+            onCopy: _copy,
+            ctrl: _ctrl,
+            onCtrl: () => setState(() => _ctrl = !_ctrl),
+            corrections: defaultTargetPlatform == TargetPlatform.iOS
+                ? _corrections
+                : null,
+            onCorrections: () => setState(() => _corrections = !_corrections),
+          ),
       ]);
-
-  Widget _button(String label, VoidCallback action, {bool selected = false}) =>
-      Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 2),
-          child: OutlinedButton(
-              onPressed: action,
-              style: selected
-                  ? OutlinedButton.styleFrom(
-                      backgroundColor:
-                          Theme.of(context).colorScheme.primaryContainer)
-                  : null,
-              child: Text(label)));
 }

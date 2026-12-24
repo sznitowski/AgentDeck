@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../core/domain/profiles.dart';
+import '../../../shared/chat_return.dart';
 import '../../copilot/application/copilot_service.dart';
 import '../../copilot/domain/copilot_models.dart';
 import '../../copilot/presentation/copilot_panel.dart';
@@ -104,11 +105,12 @@ class _DevelopmentSessionPageState extends State<DevelopmentSessionPage>
 
   Future<void> _sendText() async {
     final text = _input.text.trim();
-    if (text.isEmpty) return;
+    if (text.isEmpty || _session.acting) return;
     final message = await _session.sendPrompt(text);
     if (!mounted) return;
     if (message == null) {
-      _input.clear();
+      // The keyboard stays open, so the next message may be under way.
+      if (_input.text.trim() == text) _input.clear();
       _show('Enviado al agente');
     } else {
       _show(message);
@@ -668,15 +670,24 @@ class _DevelopmentSessionPageState extends State<DevelopmentSessionPage>
           padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
           child: Row(children: [
             Expanded(
-              child: TextField(
-                key: const Key('dev-input'),
-                controller: _input,
-                minLines: 1,
-                maxLines: 4,
-                textInputAction: TextInputAction.newline,
-                decoration: const InputDecoration(
-                  hintText: 'Escribile al agente o pedile ideas al copiloto',
-                  isDense: true,
+              child: ChatReturn(
+                onSend: _sendText,
+                child: TextField(
+                  key: const Key('dev-input'),
+                  controller: _input,
+                  minLines: 1,
+                  maxLines: 4,
+                  // Return sends: as a new line, the text never left the phone.
+                  textInputAction: chatReturnAction,
+                  keyboardType: TextInputType.multiline,
+                  textCapitalization: TextCapitalization.sentences,
+                  // Keeps the keyboard open.
+                  onEditingComplete: () {},
+                  onSubmitted: (_) => _sendText(),
+                  decoration: const InputDecoration(
+                    hintText: 'Escribile al agente o pedile ideas al copiloto',
+                    isDense: true,
+                  ),
                 ),
               ),
             ),

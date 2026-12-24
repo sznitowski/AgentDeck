@@ -25,7 +25,7 @@ La primera compilación tarda unos minutos; las siguientes, segundos. Para cambi
 - En la terminal, el editor de archivos y el chat del asistente, arrastrar selecciona texto y la rueda desplaza.
 - La terminal recibe el texto igual que los campos de texto de Windows: las tildes con la tecla de acento (´ y después la vocal), `~` con AltGr y la tecla `+` en el teclado latinoamericano, `@` con AltGr y la Q, y los códigos Alt como Alt+126. Los métodos de entrada como el chino o el japonés usan el mismo camino, pero no están probados.
 - Para ir a una carpeta de tu usuario no hace falta `~`: la terminal de Servers › Open Terminal arranca en tu carpeta personal, así que `cd repos/AgentDeck` alcanza.
-- La barra de teclas de la terminal (Esc, Tab, Ctrl, flechas, Copy y Paste) arranca oculta, porque el teclado ya tiene esas teclas. El botón del teclado, arriba a la derecha, la muestra.
+- La barra de teclas de la terminal (Esc, Tab, Ctrl+C, Borrar, Enter, flechas, Pegar y un menú con Ctrl y copiar) arranca oculta, porque el teclado ya tiene esas teclas. El botón del teclado, arriba a la derecha, la muestra.
 - Atajos de la terminal, los mismos de Windows Terminal:
 
 | Acción | Atajo |

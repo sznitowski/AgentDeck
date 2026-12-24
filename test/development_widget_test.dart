@@ -15,7 +15,10 @@ import 'package:agentdeck/features/development/presentation/development_session_
 import 'package:agentdeck/features/projects/domain/project_profile_repository.dart';
 import 'package:agentdeck/features/servers/domain/server_profile_repository.dart';
 import 'package:flutter/material.dart' hide ConnectionState;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'support/ios_keyboard.dart';
 
 const server = ServerProfile(
     id: 'srv',
@@ -307,6 +310,45 @@ void main() {
     expect(copilot.asked, ['¿Qué conviene ahora?']);
     await closePage(tester);
   });
+
+  testWidgets('on the iPhone, Delete deletes and Return sends', (tester) async {
+    final keyboard = IosKeyboard(tester);
+    final (_, copilot) = await openSession(
+        tester, const DevObservation(screen: 'listo', claudeStatus: 'idle'));
+    await tester.tap(find.byKey(const Key('dev-input')));
+    await tester.pump();
+    expect(keyboard.visible, isTrue);
+    await keyboard.type('Corré linr');
+    await keyboard.delete();
+    await keyboard.type('t');
+    await keyboard.enter();
+    await tester.pump();
+    expect(copilot.sent, ['Corré lint']);
+    expect(keyboard.text, isEmpty);
+    expect(keyboard.visible, isTrue, reason: 'ready for the next message');
+    await keyboard.type('Y los tests');
+    await keyboard.enter();
+    await tester.pump();
+    expect(copilot.sent, ['Corré lint', 'Y los tests']);
+    await closePage(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('on a computer Enter sends and Shift+Enter does not',
+      (tester) async {
+    final (_, copilot) = await openSession(
+        tester, const DevObservation(screen: 'listo', claudeStatus: 'idle'));
+    await tester.enterText(find.byKey(const Key('dev-input')), 'Corré lint');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    expect(copilot.sent, isEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    await tester.pump();
+    expect(copilot.sent, ['Corré lint']);
+    await closePage(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('stop asks first and then sends Escape', (tester) async {
     final (service, _) = await openSession(

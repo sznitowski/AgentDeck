@@ -406,15 +406,11 @@ void main() {
     });
   });
 
-  test('only Windows replaces xterm\'s text input', () {
-    expect(terminalReplacesXtermTextInput(TargetPlatform.windows), isTrue);
-    for (final platform in [
-      TargetPlatform.iOS,
-      TargetPlatform.android,
-      TargetPlatform.macOS,
-      TargetPlatform.linux
-    ]) {
-      expect(terminalReplacesXtermTextInput(platform), isFalse);
+  test('Windows and the iPhone replace xterm\'s text input', () {
+    for (final platform in TargetPlatform.values) {
+      expect(terminalReplacesXtermTextInput(platform),
+          platform == TargetPlatform.windows || platform == TargetPlatform.iOS,
+          reason: '$platform');
     }
   });
 
