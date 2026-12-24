@@ -3,13 +3,18 @@ import 'dart:io';
 import 'package:agentdeck/app/agentdeck_app.dart';
 import 'package:agentdeck/app/agentdeck_theme.dart';
 import 'package:agentdeck/app/app_services.dart';
+import 'package:agentdeck/core/domain/events.dart' as events;
 import 'package:agentdeck/features/connections/infrastructure/platform_secure_credential_store.dart';
 import 'package:agentdeck/features/forja/domain/forja_api.dart';
 import 'package:agentdeck/features/forja/domain/forja_models.dart';
 import 'package:agentdeck/features/forja/presentation/forja_page.dart';
+import 'package:agentdeck/features/forja/presentation/forja_task_page.dart';
+import 'package:agentdeck/features/notifications/infrastructure/push_notification_service_impl.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
+import 'support/fake_web_view.dart';
 import 'support/forja_fakes.dart';
 
 class _MemorySecrets implements SecretValueBackend {
@@ -124,6 +129,169 @@ void main() {
     expect(find.byKey(const Key('forja-error')), findsNothing);
   });
 
+  testWidgets('a token that stopped working is told apart from no connection',
+      (tester) async {
+    await open(tester);
+    await tap(tester, 'forja-project-p1');
+    // Revoked while the page is open: the live connection finds out.
+    api.failure = const ForjaFailure(ForjaFailureKind.unauthorized);
+    api.dropStreams();
+    await tester.pump(const Duration(seconds: 2));
+    await settle(tester);
+    expect(find.text('El token no sirve'), findsOneWidget);
+    expect(find.textContaining('Creá uno nuevo en la web'), findsOneWidget);
+    expect(find.byKey(const Key('forja-offline')), findsNothing);
+    api.failure = null;
+    await tap(tester, 'forja-fix-settings');
+    await tester.enterText(find.byKey(const Key('forja-token')), 'forja_nuevo');
+    await tap(tester, 'forja-save');
+    await tester.pageBack();
+    await settle(tester);
+    expect(find.byKey(const Key('forja-error')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  group('the site', () {
+    late FakeWebViewPlatform web;
+    setUp(() => WebViewPlatform.instance = web = FakeWebViewPlatform());
+
+    Future<void> openSite(WidgetTester tester) async {
+      await open(tester);
+      await tap(tester, 'forja-project-p1');
+      await tap(tester, 'forja-open-site');
+    }
+
+    testWidgets('is turned on and shown, and links do not leave it',
+        (tester) async {
+      await openSite(tester);
+      expect(api.calls, containsAllInOrder(['start:preview', 'view:preview']));
+      expect(find.byKey(const Key('web-view')), findsOneWidget);
+      final load = web.controller!.loaded.single;
+      expect(load.uri.toString(), '$forjaOrigin:4444/__forja/view/un-solo-uso');
+      // The token never reaches the web view.
+      expect(load.headers, isEmpty);
+
+      Future<bool> follows(String url, {bool main = true}) async =>
+          await web.delegate!
+              .onRequest(NavigationRequest(url: url, isMainFrame: main)) ==
+          NavigationDecision.navigate;
+      expect(await follows('$forjaOrigin:4444/contacto'), isTrue);
+      expect(await follows('https://mapas.example/', main: false), isTrue);
+      expect(await follows('https://otro.example/'), isFalse);
+      expect(await follows('$forjaOrigin/proyectos'), isFalse);
+      expect(await follows('mailto:hola@example.com'), isFalse);
+      web.delegate!.onProgress(100);
+      await settle(tester);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+
+      await tap(tester, 'forja-site-reload');
+      expect(web.controller!.reloads, 1);
+      await tap(tester, 'forja-site-menu');
+      await tester.tap(find.text('Ver lo publicado'));
+      await settle(tester);
+      expect(find.text('Publicado'), findsOneWidget);
+      expect(api.calls, containsAllInOrder(['start:live', 'view:live']));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('says why it cannot be shown and recovers', (tester) async {
+      api.site = const ForjaSite(
+          state: 'failed', error: 'Falta el aislamiento en el servidor');
+      await openSite(tester);
+      expect(find.text('Falta el aislamiento en el servidor'), findsOneWidget);
+      api.site = const ForjaSite(state: 'running');
+      await tap(tester, 'forja-retry');
+      expect(find.byKey(const Key('web-view')), findsOneWidget);
+
+      // Replaced by another load: not a problem.
+      web.delegate!.onError(const WebResourceError(
+          errorCode: -999, description: '', isForMainFrame: true));
+      await settle(tester);
+      expect(find.byKey(const Key('web-view')), findsOneWidget);
+      web.delegate!.onError(const WebResourceError(
+          errorCode: -1009, description: '', isForMainFrame: true));
+      await settle(tester);
+      expect(find.text('Sin conexión con Forja'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('can be turned off', (tester) async {
+      await openSite(tester);
+      await tap(tester, 'forja-site-menu');
+      await tester.tap(find.text('Apagar la vista previa'));
+      await settle(tester);
+      expect(api.calls, contains('stop:preview'));
+      expect(find.byKey(const Key('forja-goal')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets('tests the notices and says what is missing', (tester) async {
+    api.noticeProblem = 'Falta activar el envío a Apple.';
+    await open(tester);
+    await tap(tester, 'forja-settings');
+    await tap(tester, 'forja-test-notice');
+    expect(find.text('Falta activar el envío a Apple.'), findsOneWidget);
+    api.noticeProblem = null;
+    await tap(tester, 'forja-test-notice');
+    expect(find.textContaining('Enviado.'), findsOneWidget);
+  });
+
+  testWidgets('tapping a notice opens its task, also when it opens the app',
+      (tester) async {
+    iPhone(tester);
+    // The address is read from a real file.
+    Future<void> settleFiles() async {
+      for (var i = 0; i < 15; i++) {
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await settle(tester);
+      }
+    }
+
+    for (final id in ['t1', 't2']) {
+      api.replaceTask(forjaTask(id,
+          status: ForjaTaskStatus.failed, error: 'Falló la tarea $id'));
+    }
+    final dir = (await tester
+        .runAsync(() => Directory.systemTemp.createTemp('agentdeck_tap_')))!;
+    addTearDown(() => dir.delete(recursive: true));
+    final push = FakePushNotificationService()
+      ..setPendingNotificationTap(const events.NotificationDestination(
+          route: 'forja', projectId: 'p1', taskId: 't1'));
+    final services = (await tester.runAsync(() async {
+      final services = await AgentDeckServices.bootstrap(
+          directory: dir,
+          secretBackend: _MemorySecrets(),
+          pushNotificationService: push,
+          forjaApi: (_, __) => api);
+      await services.forja.save(forjaOrigin, 'forja_x');
+      return services;
+    }))!;
+    await tester.pumpWidget(AgentDeckApp(services: services));
+    await settleFiles();
+    expect(find.byType(ForjaPage), findsNothing);
+    await tester.runAsync(services.startPushServices);
+    await settleFiles();
+    expect(find.text('Falló la tarea t1'), findsOneWidget);
+    expect(push.getPendingNotificationTap(), isNull);
+    // Going back leads to the projects.
+    await tester.pageBack();
+    await settleFiles();
+    expect(find.text('Café Aurora'), findsOneWidget);
+
+    push.emitNotificationTap(events.NotificationDestination.fromJson(
+        const {'route': 'forja', 'projectId': 'p1', 'taskId': 't2'}));
+    await settleFiles();
+    expect(find.text('Falló la tarea t2'), findsOneWidget);
+    push.emitNotificationTap(
+        const events.NotificationDestination(route: 'project'));
+    await settleFiles();
+    expect(find.byType(ForjaTaskPage), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    expect(api.openStreams, 0);
+  });
+
   testWidgets('creates a project from a template, blank and from Git',
       (tester) async {
     await open(tester);
@@ -235,7 +403,7 @@ void main() {
     expect(find.textContaining('no se duplica'), findsOneWidget);
     await tap(tester, 'forja-send');
     await tester.enterText(find.byKey(const Key('forja-goal')), 'Otra cosa');
-    await tester.pump();
+    await settle(tester);
     await tap(tester, 'forja-send');
     expect(api.keys, hasLength(3));
     expect(api.keys[0], api.keys[1]);
@@ -282,6 +450,8 @@ void main() {
         theme: agentDeckTheme(), home: ForjaPage(service: forjaService(api))));
     await settle(tester);
     await tap(tester, 'forja-project-p1');
+    await tester.scrollUntilVisible(find.byKey(const Key('forja-task-t1')), 200,
+        scrollable: find.byType(Scrollable).first);
     await tap(tester, 'forja-task-t1');
     expect(find.byKey(const Key('forja-review')), findsOneWidget);
     await tester.pumpWidget(const SizedBox());

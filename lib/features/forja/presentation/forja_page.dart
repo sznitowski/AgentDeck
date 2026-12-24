@@ -9,13 +9,17 @@ import '../domain/forja_models.dart';
 import 'forja_new_project_page.dart';
 import 'forja_project_page.dart';
 import 'forja_settings_page.dart';
+import 'forja_task_page.dart';
 import 'forja_widgets.dart';
 
 /// Forja: the owner's web projects, and which ones have an agent at work.
 class ForjaPage extends StatefulWidget {
-  const ForjaPage({super.key, required this.service});
+  const ForjaPage({super.key, required this.service, this.openTaskId});
 
   final ForjaService service;
+
+  /// Task to show on top, when a notice about it was tapped.
+  final String? openTaskId;
 
   @override
   State<ForjaPage> createState() => _ForjaPageState();
@@ -44,11 +48,24 @@ class _ForjaPageState extends State<ForjaPage> with WidgetsBindingObserver {
     _live = ForjaLive(
       connect: widget.service.api,
       onEvent: _onEvent,
+      onRefused: (failure) {
+        if (mounted) setState(() => _failure = failure);
+      },
       onConnected: (value) {
         if (mounted) setState(() => _connected = value);
       },
     );
-    _load();
+    final taskId = widget.openTaskId;
+    if (taskId == null) {
+      _load();
+    } else {
+      _covered = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _push(ForjaTaskPage(service: widget.service, taskId: taskId));
+        }
+      });
+    }
   }
 
   @override
@@ -146,14 +163,8 @@ class _ForjaPageState extends State<ForjaPage> with WidgetsBindingObserver {
                 _welcome()
               else ...[
                 if (failure != null)
-                  ForjaErrorCard(failure.message, actions: [
-                    TextButton(
-                        key: const Key('forja-retry'),
-                        onPressed: _loading ? null : _load,
-                        child: const Text('Reintentar')),
-                    TextButton(
-                        onPressed: _settings, child: const Text('Configurar')),
-                  ])
+                  ForjaFailureCard(failure,
+                      onRetry: _loading ? null : _load, onSettings: _settings)
                 else if (!_connected)
                   const ForjaOfflineNote(),
                 if (projects == null && failure == null)

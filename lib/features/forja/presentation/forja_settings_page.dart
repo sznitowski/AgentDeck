@@ -21,7 +21,12 @@ class _ForjaSettingsPageState extends State<ForjaSettingsPage> {
   bool _hasToken = false;
   bool _busy = true;
   String? _error;
+  ForjaFailure? _failure;
   String? _result;
+
+  /// Outcome of the test notice: what is missing, or empty if it was sent.
+  String? _notice;
+  bool _testing = false;
 
   @override
   void initState() {
@@ -60,6 +65,7 @@ class _ForjaSettingsPageState extends State<ForjaSettingsPage> {
     final origin = ForjaService.normalizeAddress(_address.text);
     setState(() {
       _error = null;
+      _failure = null;
       _result = null;
     });
     if (origin == null) {
@@ -80,20 +86,37 @@ class _ForjaSettingsPageState extends State<ForjaSettingsPage> {
       _token.clear();
       _result = switch (scope) {
         null => 'Guardado, pero ahora no pude llegar a Forja. Revisá que '
-            'Tailscale esté conectado y tocá Guardar y probar de nuevo.',
+            'Tailscale esté conectado y que la dirección esté bien, y tocá '
+            'Guardar y probar de nuevo.',
         'write' => 'Conectado a Forja.',
         _ => 'Conectado, pero el token es de solo lectura: podés mirar, no '
             'pedir ni cambiar nada.',
       };
     } on ForjaFailure catch (failure) {
-      _error = failure.kind == ForjaFailureKind.unauthorized
-          ? 'Forja no aceptó ese token. Revisá que esté completo o creá otro. '
-              'No se guardó nada.'
-          : failure.message;
+      if (failure.kind == ForjaFailureKind.unauthorized) {
+        _error = 'Forja no aceptó ese token. Revisá que esté completo o creá '
+            'otro. No se guardó nada.';
+      } else {
+        _failure = failure;
+      }
     } catch (_) {
       _error = 'No pude guardar en este dispositivo. Intentá de nuevo.';
     }
     await _load();
+  }
+
+  Future<void> _testNotice() async {
+    setState(() {
+      _testing = true;
+      _notice = null;
+      _failure = null;
+    });
+    try {
+      _notice = await (await widget.service.api()).testNotice() ?? '';
+    } catch (error) {
+      _failure = forjaFailure(error);
+    }
+    if (mounted) setState(() => _testing = false);
   }
 
   Future<void> _forget() async {
@@ -130,6 +153,34 @@ class _ForjaSettingsPageState extends State<ForjaSettingsPage> {
     }
     await _load();
   }
+
+  Widget _notices(ThemeData theme) => Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Avisos', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 6),
+            const Text('Cuando un agente termina o falla te llega un aviso, '
+                'también con la app cerrada. Se activan una vez en Settings › '
+                'Push Notifications.'),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              key: const Key('forja-test-notice'),
+              onPressed: _testing ? null : _testNotice,
+              child: Text(_testing ? 'Enviando…' : 'Probar un aviso'),
+            ),
+            if (_notice case final notice?) ...[
+              const SizedBox(height: 8),
+              Text(
+                  notice.isEmpty
+                      ? 'Enviado. Tendría que aparecer en unos segundos.'
+                      : notice,
+                  key: const Key('forja-notice-result')),
+            ],
+          ]),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -183,12 +234,14 @@ class _ForjaSettingsPageState extends State<ForjaSettingsPage> {
               ),
             const SizedBox(height: 8),
             if (_error != null) ForjaErrorCard(_error!),
+            if (_failure case final failure?) ForjaFailureCard(failure),
             if (_result != null)
               Card(
                 key: const Key('forja-result'),
                 child: Padding(
                     padding: const EdgeInsets.all(16), child: Text(_result!)),
               ),
+            if (_hasToken) _notices(theme),
             const SizedBox(height: 8),
             Text(
                 'El token queda en el llavero de este dispositivo y solo se '

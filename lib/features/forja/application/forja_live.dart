@@ -10,6 +10,7 @@ class ForjaLive {
     required this.connect,
     required this.onEvent,
     this.onConnected,
+    this.onRefused,
     this.projectId,
     this.taskId,
     this.retryDelays = const [
@@ -24,6 +25,9 @@ class ForjaLive {
 
   /// Called when the connection opens and when it is lost.
   final void Function(bool connected)? onConnected;
+
+  /// Called when Forja stops accepting the token: it does not try again.
+  final void Function(ForjaFailure failure)? onRefused;
   final String? projectId;
   final String? taskId;
   final List<Duration> retryDelays;
@@ -94,6 +98,7 @@ class ForjaLive {
         (error.kind == ForjaFailureKind.unauthorized ||
             error.kind == ForjaFailureKind.notConfigured)) {
       stop();
+      onRefused?.call(error);
       return;
     }
     final delay = retryDelays[_failures.clamp(0, retryDelays.length - 1)];

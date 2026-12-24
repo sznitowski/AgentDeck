@@ -4,14 +4,20 @@ import '../application/forja_service.dart';
 import '../application/forja_task_controller.dart';
 import '../domain/forja_models.dart';
 import 'forja_diff_page.dart';
+import 'forja_settings_page.dart';
+import 'forja_site_page.dart';
 import 'forja_widgets.dart';
 
 /// A task, live: what the agent is doing, stop it, review it, go back.
 class ForjaTaskPage extends StatefulWidget {
-  const ForjaTaskPage({super.key, required this.service, required this.task});
+  const ForjaTaskPage(
+      {super.key, required this.service, required this.taskId, this.task});
 
   final ForjaService service;
-  final ForjaTask task;
+  final String taskId;
+
+  /// What is already known of it. Coming from a notice, nothing.
+  final ForjaTask? task;
 
   @override
   State<ForjaTaskPage> createState() => _ForjaTaskPageState();
@@ -26,7 +32,7 @@ class _ForjaTaskPageState extends State<ForjaTaskPage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _controller = ForjaTaskController(
-        connect: widget.service.api, taskId: widget.task.id, task: widget.task)
+        connect: widget.service.api, taskId: widget.taskId, task: widget.task)
       ..load();
   }
 
@@ -86,9 +92,32 @@ class _ForjaTaskPageState extends State<ForjaTaskPage>
     }
   }
 
-  void _review() => Navigator.of(context).push<void>(MaterialPageRoute(
-      builder: (_) =>
-          ForjaDiffPage(service: widget.service, taskId: widget.task.id)));
+  Future<void> _push(Widget page) =>
+      Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => page));
+
+  void _review() =>
+      _push(ForjaDiffPage(service: widget.service, taskId: widget.taskId));
+
+  Future<void> _settings() async {
+    await _push(ForjaSettingsPage(service: widget.service));
+    if (mounted) await _controller.load();
+  }
+
+  /// Before the task is known.
+  Widget _opening() => Scaffold(
+        appBar: AppBar(title: const Text('Tarea')),
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: switch (_controller.failure) {
+              final failure? => ForjaFailureCard(failure,
+                  onRetry: _controller.loading ? null : _controller.load,
+                  onSettings: _settings),
+              null => const Center(child: CircularProgressIndicator()),
+            },
+          ),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -96,7 +125,8 @@ class _ForjaTaskPageState extends State<ForjaTaskPage>
     return ListenableBuilder(
       listenable: _controller,
       builder: (context, _) {
-        final task = _controller.task ?? widget.task;
+        final task = _controller.task;
+        if (task == null) return _opening();
         final (icon, label, color) =
             forjaStatus(theme.colorScheme, task.status);
         return Scaffold(
@@ -107,6 +137,13 @@ class _ForjaTaskPageState extends State<ForjaTaskPage>
               Flexible(child: Text(label, key: const Key('forja-task-status'))),
             ]),
             actions: [
+              IconButton(
+                key: const Key('forja-task-site'),
+                tooltip: 'Ver el sitio',
+                onPressed: () => _push(ForjaSitePage(
+                    service: widget.service, projectId: task.projectId)),
+                icon: const Icon(Icons.phone_iphone_outlined),
+              ),
               IconButton(
                 tooltip: 'Actualizar',
                 onPressed: _controller.loading ? null : _controller.load,
@@ -229,8 +266,8 @@ class _ForjaTaskPageState extends State<ForjaTaskPage>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (_controller.error != null)
-            ForjaErrorCard(_controller.error!)
+          if (_controller.failure case final failure?)
+            ForjaFailureCard(failure, onSettings: _settings)
           else if (active && !_controller.connected)
             const ForjaOfflineNote(),
           if (active)

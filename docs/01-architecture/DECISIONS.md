@@ -449,3 +449,24 @@ Alternatives considered:
 - A sixth tab: too narrow for the labels on an iPhone.
 - Reaching Forja through an SSH tunnel: works without Tailscale, but ties the section to an open SSH connection. Possible later.
 - Polling: simpler, but slower to show progress and heavier on the battery.
+
+## ADR-030 — Forja: sites in a web view, alerts through the relay
+
+Date: 2026-12-24. Status: accepted, not yet verified on an iPhone. Evidence: `lib/features/forja/presentation/forja_site_page.dart`, `test/forja_widget_test.dart`, `test/forja_e2e_test.dart`, `deploy/vps/activar-avisos.sh`; in `forja-back`, `src/gateway/views.service.ts` and `src/agentdeck/`.
+
+Context: before TestFlight the owner asked for each site's preview inside the app, an alert on the phone when a Forja agent finishes or fails, also with the app closed, and clear messages when there is no connection or the token stops working.
+
+Decision:
+1. **`webview_flutter` 4.14.1**, the Flutter team's plugin over WKWebView, is the only new dependency. It supports Swift Package Manager, which this project uses, and iOS 13 or later.
+2. **The token never reaches the web view.** Forja answers with an address that works once, within a minute. Its gateway changes it for an HttpOnly cookie that only opens that site, for 12 hours or until the token is revoked. The app opens it only on the configured host.
+3. **The web view stays in the site.** Links to another origin are not followed, and the page says so. Embedded frames are allowed.
+4. **Alerts reuse the Push Relay.** Forja runs on the same host and posts to the relay's loopback address as the Companion, with the credentials in `/etc/agentdeck/agentdeck-companion.json`, read at send time and not copied. Retries reuse the event id. The destination is `{route: forja, projectId, taskId}`, and a tap opens that task, also when it launches the app.
+5. **`Info.plist` gains camera and microphone texts.** A page may offer to upload a photo or video, and iOS closes an app that reaches the camera without them. AgentDeck itself does not use either.
+6. **The badge is cleared when the app becomes active**, because the relay sets it to 1 with every alert.
+
+Consequences: alerts need the relay to be configured with Apple's key, once, with `activar-avisos.sh`. All sites share one origin, so they also share the web view's storage. `flutter_test` gets a fake web view platform (`webview_flutter_platform_interface`, development only).
+
+Alternatives considered:
+- Opening the site in Safari: leaves the app, and needs Forja's password there.
+- Sending the token as a header of the first request: the page's other requests would not carry it.
+- Forja talking to Apple directly: a second copy of the key and of the paired phones.

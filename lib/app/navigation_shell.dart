@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../core/domain/events.dart' as events;
 import '../features/agents/agents_page.dart';
 import '../features/assistant/assistant_page.dart';
 import '../features/assistant/assistant_sessions.dart';
@@ -24,6 +27,40 @@ class _NavigationShellState extends State<NavigationShell> {
 
   /// Assistant conversations per server profile, in memory for the app's life.
   final _assistantSessions = AssistantSessions();
+
+  StreamSubscription<events.NotificationDestination>? _taps;
+
+  @override
+  void initState() {
+    super.initState();
+    final services = widget.services;
+    if (services == null) return;
+    _taps = services.pushService.onNotificationTap.listen(_openTap);
+    unawaited(_openLaunchTap(services));
+  }
+
+  @override
+  void dispose() {
+    unawaited(_taps?.cancel());
+    super.dispose();
+  }
+
+  /// The notice that opened the app, if one did.
+  Future<void> _openLaunchTap(AgentDeckServices services) async {
+    await services.pushReady;
+    final tap = services.pushService.getPendingNotificationTap();
+    // Others keep opening the app where it was.
+    if (!mounted || tap?.route != 'forja') return;
+    services.pushService.clearPendingNotificationTap();
+    _openTap(tap!);
+  }
+
+  void _openTap(events.NotificationDestination tap) {
+    final forja = widget.services?.forja;
+    if (!mounted || forja == null || tap.route != 'forja') return;
+    Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => ForjaPage(service: forja, openTaskId: tap.taskId)));
+  }
 
   void _select(int index) => setState(() => selectedIndex = index);
 

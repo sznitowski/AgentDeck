@@ -5,6 +5,7 @@
 // data: this creates projects and tasks.
 //   AGENTDECK_FORJA_URL=http://localhost:3199 AGENTDECK_FORJA_TOKEN=forja_... \
 //   AGENTDECK_FORJA_READ_TOKEN=forja_... flutter test test/forja_e2e_test.dart
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:agentdeck/features/forja/application/forja_service.dart';
@@ -90,6 +91,39 @@ void main() {
     final live = controller.lines.map((line) => line.text).toList();
     await controller.load();
     expect(controller.lines.map((line) => line.text), live);
+
+    // The site, the way a web view opens it: without the token.
+    expect((await api.startSite(project.id, ForjaTarget.preview)).isRunning,
+        isTrue);
+    final view = await api.siteView(project.id, ForjaTarget.preview);
+    final browser = HttpClient();
+    addTearDown(() => browser.close(force: true));
+    Future<HttpClientResponse> visit(Uri url, [List<Cookie>? cookies]) async {
+      final request = await browser.getUrl(url);
+      request.followRedirects = false;
+      request.cookies.addAll(cookies ?? const []);
+      return request.close();
+    }
+
+    final entry = await visit(view);
+    expect(entry.statusCode, HttpStatus.found);
+    final cookies = entry.cookies;
+    await entry.drain<void>();
+    final page = await visit(view.resolve('/'), cookies);
+    expect(page.statusCode, HttpStatus.ok);
+    expect(await page.transform(utf8.decoder).join(), contains('<html'));
+    expect((await visit(view)).statusCode, HttpStatus.unauthorized);
+    expect(
+        (await visit(view.resolve('/'))).statusCode, HttpStatus.unauthorized);
+    await expectLater(
+        api.startSite(project.id, ForjaTarget.live),
+        throwsA(kind.having(
+            (f) => f.detail, 'detail', 'Todavía no publicaste nada')));
+    expect(
+        (await api.stopSite(project.id, ForjaTarget.preview)).state, 'stopped');
+
+    // The throwaway relay has no Apple key, and Forja says so.
+    expect(await api.testNotice(), contains('activar-avisos.sh'));
 
     // Review and go back.
     final files = parseForjaDiff((await api.diff(task.id)).diff);

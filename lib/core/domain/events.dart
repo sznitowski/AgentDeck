@@ -55,6 +55,7 @@ class NotificationDestination {
     this.serverId,
     this.agentInstanceId,
     this.tmuxSessionName,
+    this.taskId,
   });
 
   final String route;
@@ -63,12 +64,16 @@ class NotificationDestination {
   final String? agentInstanceId;
   final String? tmuxSessionName;
 
+  /// A Forja task, with the route `forja`.
+  final String? taskId;
+
   Map<String, dynamic> toJson() => {
         'route': route,
         if (projectId != null) 'projectId': projectId,
         if (serverId != null) 'serverId': serverId,
         if (agentInstanceId != null) 'agentInstanceId': agentInstanceId,
         if (tmuxSessionName != null) 'tmuxSessionName': tmuxSessionName,
+        if (taskId != null) 'taskId': taskId,
       };
 
   factory NotificationDestination.fromJson(Map<String, dynamic> json) =>
@@ -78,6 +83,7 @@ class NotificationDestination {
         serverId: json['serverId'] as String?,
         agentInstanceId: json['agentInstanceId'] as String?,
         tmuxSessionName: json['tmuxSessionName'] as String?,
+        taskId: json['taskId'] as String?,
       );
 
   @override
@@ -88,7 +94,8 @@ class NotificationDestination {
           other.projectId == projectId &&
           other.serverId == serverId &&
           other.agentInstanceId == agentInstanceId &&
-          other.tmuxSessionName == tmuxSessionName;
+          other.tmuxSessionName == tmuxSessionName &&
+          other.taskId == taskId;
 
   @override
   int get hashCode => Object.hash(
@@ -97,6 +104,7 @@ class NotificationDestination {
         serverId,
         agentInstanceId,
         tmuxSessionName,
+        taskId,
       );
 }
 

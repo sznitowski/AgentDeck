@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -97,6 +98,11 @@ class AgentDeckServices {
   final PanelSyncService panelSync;
   final TransferService transfer;
   final ForjaService forja;
+
+  final _pushReady = Completer<void>();
+
+  /// Once it is known whether a notification tap launched the app.
+  Future<void> get pushReady => _pushReady.future;
 
   static Future<AgentDeckServices> bootstrap({
     Directory? directory,
@@ -258,6 +264,7 @@ class AgentDeckServices {
     try {
       final push = pushService;
       if (push is MethodChannelPushNotificationService) await push.initialize();
+      if (!_pushReady.isCompleted) _pushReady.complete();
       pushRegistration.start();
     } catch (_) {}
   }

@@ -118,8 +118,12 @@ To repeat the end-to-end check, start a throwaway Forja with its own data folder
 Pending for the iPhone:
 1. Connect Forja to Tailscale (steps in `forja-back/docs/SERVER.md`), which gives the address.
 2. In Forja's web, Ajustes › Acceso para otras apps, create a token that can make changes.
-3. Build with Codemagic `ios-testflight` on the branch `forja`, started by hand or with a new `ios-beta-*` tag.
+3. Build with Codemagic `ios-testflight` on the branch `forja`, started by hand or with a new `ios-beta-*` tag. App Store Connect asks about encryption after the upload, because `ITSAppUsesNonExemptEncryption` is still the owner's decision.
 4. On the iPhone, with Tailscale connected: Settings › Forja, address and token, Guardar y probar.
 5. Give a task, lock the phone during it, come back and check that the log caught up. Then stop another one, review changes and revert.
 
-Known limits: site previews are not shown in the app (they need the web session), and there are no push alerts from Forja in AgentDeck.
+Added on 2026-12-24 (ADR-030): sites inside the app, alerts when an agent finishes or fails, and clearer failures. It needs the Forja version with `POST /projects/:id/sites/:target/view` and `POST /agentdeck/test`. Version 0.2.0.
+
+Alerts need one step on the server, with Apple's push key (`.p8`, its Key ID and the Team ID): `sudo bash deploy/vps/activar-avisos.sh`. The installed relay is still `0120dcc`, which does not contact Apple; the script installs the checkout's version, configures the key and prints a pairing code. Then, on the iPhone: Settings › Push Notifications (endpoint, code, Enable Notifications) and Settings › Forja › Probar un aviso. The script was tried only with stand-ins for root, systemd and Apple.
+
+Check on the iPhone: a site opens and reloads, a link to elsewhere is not followed, the alert arrives with the app closed, and a tap opens the task.

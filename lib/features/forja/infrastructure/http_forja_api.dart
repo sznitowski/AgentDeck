@@ -121,6 +121,44 @@ class HttpForjaApi implements ForjaApi {
       ForjaTask.fromJson);
 
   @override
+  Future<ForjaSite> startSite(
+          String projectId, ForjaTarget target) async =>
+      _parse(
+          await _object(
+              'POST', '/projects/$projectId/sites/${target.name}/start',
+              timeout: _slow),
+          ForjaSite.fromJson);
+
+  @override
+  Future<ForjaSite> stopSite(String projectId, ForjaTarget target) async =>
+      _parse(
+          await _object(
+              'POST', '/projects/$projectId/sites/${target.name}/stop',
+              timeout: _slow),
+          ForjaSite.fromJson);
+
+  @override
+  Future<Uri> siteView(String projectId, ForjaTarget target) async {
+    final url = _parse(
+        await _object('POST', '/projects/$projectId/sites/${target.name}/view'),
+        (json) => Uri.parse(json['url'] as String));
+    // The web view only opens the server that was configured, just as safely.
+    final server = Uri.parse(origin);
+    if (url.host != server.host || url.scheme != server.scheme) {
+      throw const ForjaFailure(
+          ForjaFailureKind.rejected,
+          'Forja no está dando sus sitios en esta dirección. Entrá por la de '
+          'tu red privada, la que termina en .ts.net.');
+    }
+    return url;
+  }
+
+  @override
+  Future<String?> testNotice() async => _parse(
+      await _object('POST', '/agentdeck/test', timeout: _slow),
+      (json) => json['problem'] as String?);
+
+  @override
   Future<List<ForjaEvent>> taskEvents(String taskId) async {
     final newestFirst = await _list('/events', ForjaEvent.fromJson,
         query: {'taskId': taskId, 'order': 'desc', 'limit': '1000'});

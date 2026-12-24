@@ -1,5 +1,13 @@
 # Current stage
 
+**Forja before TestFlight (2026-12-24, branch `forja`, version 0.2.0):** each project's site opens inside the app (`webview_flutter`, with a one-use address instead of the token), an alert arrives when a Forja agent finishes or fails, through the existing Push Relay, and a tap opens that task. Every failure now has a title, what to do and a button to fix it, and a token revoked while a page is open is reported at once. See ADR-030.
+
+Checks run on Linux: dart format, `flutter analyze` (0 issues), `flutter test` (470 passed, 2 opt-in skipped; 7 new), Python (171 OK), push lab A–Q and `git diff --check`: all passed. `test/forja_e2e_test.dart` passed against a throwaway Forja and a throwaway relay from this branch: the site was opened with the one-use address, which failed the second time, and the relay took the event of the finished task. Chromium also opened and reloaded that address.
+
+iOS review for Codemagic, by reading: `BUNDLE_ID`, push entitlements per configuration, deployment target 15.0, Swift packages (no Podfile; the new plugin has its `Package.swift` and privacy manifest), and camera and microphone texts for uploads inside a site.
+
+Not verified: the iOS build with the new plugin and Swift change, WKWebView, real alerts (the installed relay is `0120dcc`, without Apple; see `activar-avisos.sh` in HANDOFF) and Tailscale.
+
 **Forja section (2026-12-24, branch `forja`, from `codex/agentdeck-mobile-beta`):** the owner asked to manage Forja, their own server of web projects and agents, from AgentDeck. Forja opens from Desarrollo and Home: projects, new project, a request to the agent, its live log, stop, changes by file and revert. Settings › Forja holds the address (HTTPS, editable) and the token (Keychain). See ADR-029.
 
 Checks run on Linux (Flutter 3.47.5): dart format, `flutter analyze` (0 issues), `flutter test` (463 passed, 2 opt-in skipped; 29 new), Python (171 OK), push lab A–Q and `git diff --check`: all passed. The opt-in `test/forja_e2e_test.dart` passed against a real throwaway Forja, through its web server and with its simulated agent: create, follow live, stop, changes, revert, and wrong and read-only tokens.

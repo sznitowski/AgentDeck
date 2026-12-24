@@ -4,6 +4,7 @@ import '../../../core/domain/git.dart';
 import '../application/forja_service.dart';
 import '../domain/forja_api.dart';
 import '../domain/forja_diff_files.dart';
+import 'forja_settings_page.dart';
 import 'forja_widgets.dart';
 
 /// What a task changed, file by file.
@@ -20,7 +21,7 @@ class ForjaDiffPage extends StatefulWidget {
 class _ForjaDiffPageState extends State<ForjaDiffPage> {
   List<GitDiff>? _files;
   bool _truncated = false;
-  String? _error;
+  ForjaFailure? _failure;
   final _closed = <int>{};
 
   @override
@@ -30,7 +31,7 @@ class _ForjaDiffPageState extends State<ForjaDiffPage> {
   }
 
   Future<void> _load() async {
-    setState(() => _error = null);
+    setState(() => _failure = null);
     try {
       final diff = await (await widget.service.api()).diff(widget.taskId);
       final files = parseForjaDiff(diff.diff);
@@ -40,21 +41,26 @@ class _ForjaDiffPageState extends State<ForjaDiffPage> {
         _truncated = diff.truncated;
       });
     } on ForjaFailure catch (failure) {
-      if (mounted) setState(() => _error = failure.message);
+      if (mounted) setState(() => _failure = failure);
     }
+  }
+
+  Future<void> _settings() async {
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => ForjaSettingsPage(service: widget.service)));
+    if (mounted) await _load();
   }
 
   @override
   Widget build(BuildContext context) {
     final files = _files;
+    final failure = _failure;
     return Scaffold(
       appBar: AppBar(title: const Text('Cambios')),
       body: SafeArea(
-        child: _error != null
+        child: failure != null
             ? ListView(padding: const EdgeInsets.all(20), children: [
-                ForjaErrorCard(_error!, actions: [
-                  TextButton(onPressed: _load, child: const Text('Reintentar'))
-                ])
+                ForjaFailureCard(failure, onRetry: _load, onSettings: _settings)
               ])
             : files == null
                 ? const Center(child: CircularProgressIndicator())

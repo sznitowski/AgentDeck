@@ -151,8 +151,10 @@ See ADR-027, ADR-028, SECURITY_MODEL § Device transfer surface and § Desarroll
 - `domain/`: `forja_models.dart` (records with tolerant parsing), `forja_api.dart` (the `ForjaApi` contract and `ForjaFailure`, with messages for the owner), `forja_address_repository.dart`, and `forja_diff_files.dart`, which splits a task's diff and reuses `GitDiffParser`.
 - `infrastructure/`: `HttpForjaApi` (`dart:io`, JSON and Server-Sent Events) and `FileForjaAddressRepository`.
 - `application/`: `ForjaService` (address, token, checked save), `ForjaLive` (events with reconnection from the cursor) and `ForjaTaskController` (one task: log, progress, stop, revert).
-- `presentation/`: projects, new project, project, task, changes and settings pages.
+- `presentation/`: projects, new project, project, task, changes, site and settings pages. `ForjaSitePage` is the only user of `webview_flutter`. `ForjaFailureCard` shows every failure with its title, what to do and the button for it.
 
 `AgentDeckServices.forja` composes it. `NavigationShell` opens it from Desarrollo and Home, and Settings opens its configuration. It does not use the SSH connection.
 
-See ADR-029 and SECURITY_MODEL § Forja surface.
+`NavigationShell` listens to notification taps: the route `forja` opens `ForjaPage` with that task on top. Other routes still just open the app.
+
+See ADR-029, ADR-030 and SECURITY_MODEL § Forja surface.

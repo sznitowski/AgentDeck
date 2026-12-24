@@ -186,6 +186,22 @@ class FakeForjaApi implements ForjaApi {
         replaceTask(task);
         return task;
       });
+  ForjaSite site = const ForjaSite(state: 'running');
+  String? noticeProblem;
+
+  @override
+  Future<ForjaSite> startSite(String projectId, ForjaTarget target) =>
+      _answer('start:${target.name}', () => site);
+  @override
+  Future<ForjaSite> stopSite(String projectId, ForjaTarget target) =>
+      _answer('stop:${target.name}', () => const ForjaSite(state: 'stopped'));
+  @override
+  Future<Uri> siteView(String projectId, ForjaTarget target) => _answer(
+      'view:${target.name}',
+      () => Uri.parse('$forjaOrigin:4444/__forja/view/un-solo-uso'));
+  @override
+  Future<String?> testNotice() => _answer('testNotice', () => noticeProblem);
+
   @override
   Future<List<ForjaEvent>> taskEvents(String taskId) => _answer(
       'taskEvents', () => [...log.where((event) => event.taskId == taskId)]);

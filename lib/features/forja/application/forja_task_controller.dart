@@ -27,6 +27,10 @@ class ForjaTaskController extends ChangeNotifier {
       connect: connect,
       taskId: taskId,
       onEvent: _onEvent,
+      onRefused: (refused) {
+        failure = refused;
+        _changed();
+      },
       onConnected: (value) {
         connected = value;
         _changed();
@@ -59,7 +63,8 @@ class ForjaTaskController extends ChangeNotifier {
 
   /// A stop or a revert is under way.
   bool acting = false;
-  String? error;
+  ForjaFailure? failure;
+  String? get error => failure?.message;
 
   int _cursor = 0;
   Timer? _reload;
@@ -86,7 +91,7 @@ class ForjaTaskController extends ChangeNotifier {
         _append(event);
       }
       connected = true;
-      error = null;
+      failure = null;
       _follow();
     } on ForjaFailure catch (failure) {
       _readFailed(failure);
@@ -116,13 +121,13 @@ class ForjaTaskController extends ChangeNotifier {
   Future<bool> _act(Future<ForjaTask> Function(ForjaApi) action) async {
     if (acting) return false;
     acting = true;
-    error = null;
+    failure = null;
     _changed();
     try {
       task = await action(await connect());
       return true;
-    } on ForjaFailure catch (failure) {
-      error = failure.message;
+    } on ForjaFailure catch (refused) {
+      failure = refused;
       return false;
     } finally {
       acting = false;
@@ -170,10 +175,10 @@ class ForjaTaskController extends ChangeNotifier {
     _changed();
   }
 
-  void _readFailed(ForjaFailure failure) {
+  void _readFailed(ForjaFailure read) {
     if (_disposed) return;
-    error = failure.message;
-    if (failure.kind == ForjaFailureKind.unreachable && _visible) {
+    failure = read;
+    if (read.kind == ForjaFailureKind.unreachable && _visible) {
       _reload?.cancel();
       _reload = Timer(reloadDelay, load);
     }

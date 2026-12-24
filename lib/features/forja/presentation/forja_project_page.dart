@@ -6,6 +6,8 @@ import '../application/forja_live.dart';
 import '../application/forja_service.dart';
 import '../domain/forja_api.dart';
 import '../domain/forja_models.dart';
+import 'forja_settings_page.dart';
+import 'forja_site_page.dart';
 import 'forja_task_page.dart';
 import 'forja_widgets.dart';
 
@@ -36,8 +38,8 @@ class _ForjaProjectPageState extends State<ForjaProjectPage>
   bool _connected = true;
   bool _covered = false;
   bool _sending = false;
-  String? _error;
-  String? _sendError;
+  ForjaFailure? _failure;
+  ForjaFailure? _sendFailure;
 
   /// The request being sent and its key: repeating it after a network failure
   /// must not create the task twice.
@@ -51,6 +53,9 @@ class _ForjaProjectPageState extends State<ForjaProjectPage>
       connect: widget.service.api,
       projectId: widget.project.id,
       onEvent: _onEvent,
+      onRefused: (failure) {
+        if (mounted) setState(() => _failure = failure);
+      },
       onConnected: (value) {
         if (mounted) setState(() => _connected = value);
       },
@@ -105,11 +110,11 @@ class _ForjaProjectPageState extends State<ForjaProjectPage>
       setState(() {
         _tasks = tasks;
         _runners = runners;
-        _error = null;
+        _failure = null;
       });
       if (!_covered) _live.start(cursor);
     } catch (error) {
-      if (mounted) setState(() => _error = forjaFailure(error).message);
+      if (mounted) setState(() => _failure = forjaFailure(error));
     } finally {
       _loading = false;
       if (mounted) {
@@ -147,7 +152,7 @@ class _ForjaProjectPageState extends State<ForjaProjectPage>
     FocusScope.of(context).unfocus();
     setState(() {
       _sending = true;
-      _sendError = null;
+      _sendFailure = null;
     });
     try {
       final task = await (await widget.service.api()).createTask(
@@ -167,18 +172,21 @@ class _ForjaProjectPageState extends State<ForjaProjectPage>
       if (!mounted) return;
       setState(() {
         _sending = false;
-        _sendError = failure.kind == ForjaFailureKind.unreachable
-            ? '${failure.message} Podés repetirlo tranquilo: no se duplica.'
-            : failure.message;
+        _sendFailure = failure;
       });
     }
   }
 
-  Future<void> _open(ForjaTask task) async {
+  Future<void> _open(ForjaTask task) => _push(
+      ForjaTaskPage(service: widget.service, taskId: task.id, task: task));
+
+  void _settings() => _push(ForjaSettingsPage(service: widget.service));
+
+  Future<void> _push(Widget page) async {
     _covered = true;
     _live.stop();
-    await Navigator.of(context).push<void>(MaterialPageRoute(
-        builder: (_) => ForjaTaskPage(service: widget.service, task: task)));
+    await Navigator.of(context)
+        .push<void>(MaterialPageRoute(builder: (_) => page));
     _covered = false;
     if (mounted) await _load();
   }
@@ -196,19 +204,28 @@ class _ForjaProjectPageState extends State<ForjaProjectPage>
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
             children: [
-              if (_error != null)
-                ForjaErrorCard(_error!, actions: [
-                  TextButton(
-                      onPressed: _loading ? null : _load,
-                      child: const Text('Reintentar')),
-                ])
+              if (_failure case final failure?)
+                ForjaFailureCard(failure,
+                    onRetry: _loading ? null : _load, onSettings: _settings)
               else if (!_connected)
                 const ForjaOfflineNote(),
+              Card(
+                child: ListTile(
+                  key: const Key('forja-open-site'),
+                  contentPadding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
+                  leading: const Icon(Icons.phone_iphone_outlined),
+                  title: const Text('Ver el sitio'),
+                  subtitle: const Text('Como está ahora, sin salir de la app'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => _push(ForjaSitePage(
+                      service: widget.service, projectId: widget.project.id)),
+                ),
+              ),
               _composer(theme),
               const SizedBox(height: 20),
               Text('Tareas', style: theme.textTheme.titleMedium),
               const SizedBox(height: 8),
-              if (tasks == null && _error == null)
+              if (tasks == null && _failure == null)
                 const Center(
                     child: Padding(
                         padding: EdgeInsets.all(24),
@@ -301,7 +318,12 @@ class _ForjaProjectPageState extends State<ForjaProjectPage>
                 ),
               const SizedBox(height: 12),
             ],
-            if (_sendError != null) ForjaErrorCard(_sendError!),
+            if (_sendFailure case final failure?)
+              ForjaFailureCard(failure,
+                  onSettings: _settings,
+                  note: failure.kind == ForjaFailureKind.unreachable
+                      ? 'Podés repetir el pedido tranquilo: no se duplica.'
+                      : null),
             ListenableBuilder(
               listenable: _goal,
               builder: (_, __) => FilledButton.icon(

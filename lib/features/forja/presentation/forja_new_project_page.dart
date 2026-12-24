@@ -4,6 +4,7 @@ import '../application/forja_service.dart';
 import '../domain/forja_api.dart';
 import '../domain/forja_models.dart';
 import 'forja_project_page.dart';
+import 'forja_settings_page.dart';
 import 'forja_widgets.dart';
 
 class ForjaNewProjectPage extends StatefulWidget {
@@ -29,7 +30,13 @@ class _ForjaNewProjectPageState extends State<ForjaNewProjectPage> {
   String _source = 'blank';
   String? _copied;
   bool _busy = false;
+
+  /// Something to complete in the form.
   String? _error;
+  ForjaFailure? _failure;
+
+  /// The failure was in creating it, not in reading the templates.
+  bool _sent = false;
 
   @override
   void initState() {
@@ -60,8 +67,16 @@ class _ForjaNewProjectPageState extends State<ForjaNewProjectPage> {
         }
       });
     } on ForjaFailure catch (failure) {
-      if (mounted) setState(() => _error = failure.message);
+      if (mounted) setState(() => _failure = failure);
     }
+  }
+
+  Future<void> _settings() async {
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => ForjaSettingsPage(service: widget.service)));
+    if (!mounted) return;
+    setState(() => _failure = null);
+    if (_templates == null) await _loadTemplates();
   }
 
   Future<void> _create() async {
@@ -91,6 +106,8 @@ class _ForjaNewProjectPageState extends State<ForjaNewProjectPage> {
     setState(() {
       _busy = true;
       _error = null;
+      _failure = null;
+      _sent = true;
     });
     try {
       final project = await (await widget.service.api()).createProject(
@@ -107,11 +124,7 @@ class _ForjaNewProjectPageState extends State<ForjaNewProjectPage> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        // The answer may be what got lost, not the request.
-        _error = failure.kind == ForjaFailureKind.unreachable
-            ? '${failure.message} Antes de repetirlo, fijate si el proyecto ya '
-                'aparece en la lista.'
-            : failure.message;
+        _failure = failure;
       });
     }
   }
@@ -196,6 +209,14 @@ class _ForjaNewProjectPageState extends State<ForjaNewProjectPage> {
               ),
             const SizedBox(height: 16),
             if (_error != null) ForjaErrorCard(_error!),
+            if (_failure case final failure?)
+              ForjaFailureCard(failure,
+                  onSettings: _settings,
+                  // The answer may be what got lost, not the request.
+                  note: _sent && failure.kind == ForjaFailureKind.unreachable
+                      ? 'Antes de repetirlo, fijate si el proyecto ya aparece '
+                          'en la lista.'
+                      : null),
             FilledButton(
               key: const Key('forja-create-project'),
               onPressed: _busy ? null : _create,

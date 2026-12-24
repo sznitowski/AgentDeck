@@ -147,6 +147,18 @@ void main() {
       expect(requests, hasLength(1));
     });
 
+    test('opens a site only on the configured server', () async {
+      var url = 'http://127.0.0.1:4110/__forja/view/abc';
+      answer = (request) => json(request, {'url': url});
+      expect((await api.siteView('p1', ForjaTarget.preview)).toString(), url);
+      expect(
+          requests.single.uri.path, '/api/v1/projects/p1/sites/preview/view');
+      for (url in ['http://otro.example/', 'https://127.0.0.1:4110/']) {
+        await expectLater(api.siteView('p1', ForjaTarget.preview),
+            failsWith(ForjaFailureKind.rejected));
+      }
+    });
+
     test('reports a server that is not there', () async {
       await server.close(force: true);
       await expectLater(

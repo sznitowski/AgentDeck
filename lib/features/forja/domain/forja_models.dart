@@ -226,6 +226,22 @@ class ForjaEvent {
       : null;
 }
 
+/// The preview of a project, or what is published of it.
+class ForjaSite {
+  const ForjaSite({required this.state, this.error});
+
+  factory ForjaSite.fromJson(Json json) => ForjaSite(
+      state: json['state'] as String, error: json['error'] as String?);
+
+  /// `stopped`, `starting`, `running` or `failed`.
+  final String state;
+  final String? error;
+  bool get isRunning => state == 'running';
+}
+
+/// Which of a project's sites, with Forja's names.
+enum ForjaTarget { preview, live }
+
 class ForjaDiff {
   const ForjaDiff({required this.diff, this.truncated = false});
 

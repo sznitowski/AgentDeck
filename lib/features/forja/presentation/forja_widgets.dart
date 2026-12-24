@@ -48,8 +48,10 @@ String forjaDate(DateTime date) {
 
 /// A problem the owner can act on.
 class ForjaErrorCard extends StatelessWidget {
-  const ForjaErrorCard(this.message, {super.key, this.actions = const []});
+  const ForjaErrorCard(this.message,
+      {super.key, this.title, this.actions = const []});
 
+  final String? title;
   final String message;
   final List<Widget> actions;
 
@@ -64,6 +66,13 @@ class ForjaErrorCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (title != null) ...[
+              Text(title!,
+                  style: TextStyle(
+                      color: scheme.onErrorContainer,
+                      fontWeight: FontWeight.w600)),
+              const SizedBox(height: 6),
+            ],
             Text(message, style: TextStyle(color: scheme.onErrorContainer)),
             if (actions.isNotEmpty) ...[
               const SizedBox(height: 8),
@@ -74,6 +83,40 @@ class ForjaErrorCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// What failed when talking to Forja, what to do, and the button to do it.
+class ForjaFailureCard extends StatelessWidget {
+  const ForjaFailureCard(this.failure,
+      {super.key, this.note, this.onRetry, this.onSettings});
+
+  final ForjaFailure failure;
+
+  /// Added to the explanation.
+  final String? note;
+  final VoidCallback? onRetry;
+  final VoidCallback? onSettings;
+
+  @override
+  Widget build(BuildContext context) => ForjaErrorCard(
+        [failure.message, if (note != null) note!].join('\n'),
+        title: failure.title,
+        actions: [
+          if (onRetry != null)
+            TextButton(
+                key: const Key('forja-retry'),
+                onPressed: onRetry,
+                child: const Text('Reintentar')),
+          // A wrong address looks just like having no connection.
+          if (onSettings != null &&
+              (failure.needsSettings ||
+                  failure.kind == ForjaFailureKind.unreachable))
+            TextButton(
+                key: const Key('forja-fix-settings'),
+                onPressed: onSettings,
+                child: const Text('Configurar')),
+        ],
+      );
 }
 
 /// Shown while live updates are being retried.

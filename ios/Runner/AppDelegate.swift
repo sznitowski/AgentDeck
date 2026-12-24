@@ -57,6 +57,13 @@ final class AgentDeckPushBridge: NSObject, UNUserNotificationCenterDelegate {
       self?.handle(call, result: result)
     }
     self.channel = channel
+    // The relay sets a badge with every alert: opening the app clears it.
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(clearBadge), name: UIApplication.didBecomeActiveNotification, object: nil)
+  }
+
+  @objc private func clearBadge() {
+    DispatchQueue.main.async { UIApplication.shared.applicationIconBadgeNumber = 0 }
   }
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
