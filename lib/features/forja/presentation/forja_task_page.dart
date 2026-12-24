@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../application/forja_service.dart';
 import '../application/forja_task_controller.dart';
+import '../domain/forja_api.dart';
 import '../domain/forja_models.dart';
 import 'forja_diff_page.dart';
 import 'forja_settings_page.dart';
@@ -26,6 +27,9 @@ class ForjaTaskPage extends StatefulWidget {
 class _ForjaTaskPageState extends State<ForjaTaskPage>
     with WidgetsBindingObserver {
   late final ForjaTaskController _controller;
+  final _repeatKey = newForjaRequestKey();
+  bool _repeating = false;
+  ForjaFailure? _repeatFailure;
 
   @override
   void initState() {
@@ -95,6 +99,36 @@ class _ForjaTaskPageState extends State<ForjaTaskPage>
   Future<void> _push(Widget page) =>
       Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => page));
 
+  void _seeSite(ForjaTask task) =>
+      _push(ForjaSitePage(service: widget.service, projectId: task.projectId));
+
+  /// Asks for the same thing again and follows the new task.
+  Future<void> _again(ForjaTask task) async {
+    setState(() {
+      _repeating = true;
+      _repeatFailure = null;
+    });
+    try {
+      final repeated = await (await widget.service.api()).createTask(
+        projectId: task.projectId,
+        goal: task.goal,
+        inspiration: task.inspiration,
+        runner: task.runner,
+        idempotencyKey: _repeatKey,
+      );
+      if (!mounted) return;
+      await Navigator.of(context).pushReplacement<void, void>(MaterialPageRoute(
+          builder: (_) => ForjaTaskPage(
+              service: widget.service, taskId: repeated.id, task: repeated)));
+    } on ForjaFailure catch (failure) {
+      if (!mounted) return;
+      setState(() {
+        _repeating = false;
+        _repeatFailure = failure;
+      });
+    }
+  }
+
   void _review() =>
       _push(ForjaDiffPage(service: widget.service, taskId: widget.taskId));
 
@@ -127,21 +161,14 @@ class _ForjaTaskPageState extends State<ForjaTaskPage>
       builder: (context, _) {
         final task = _controller.task;
         if (task == null) return _opening();
-        final (icon, label, color) =
-            forjaStatus(theme.colorScheme, task.status);
         return Scaffold(
           appBar: AppBar(
-            title: Row(children: [
-              Icon(icon, color: color, size: 20),
-              const SizedBox(width: 8),
-              Flexible(child: Text(label, key: const Key('forja-task-status'))),
-            ]),
+            title: const Text('Tarea'),
             actions: [
               IconButton(
                 key: const Key('forja-task-site'),
                 tooltip: 'Ver el sitio',
-                onPressed: () => _push(ForjaSitePage(
-                    service: widget.service, projectId: task.projectId)),
+                onPressed: () => _seeSite(task),
                 icon: const Icon(Icons.phone_iphone_outlined),
               ),
               IconButton(
@@ -153,12 +180,15 @@ class _ForjaTaskPageState extends State<ForjaTaskPage>
           ),
           body: SafeArea(
             child: Column(children: [
-              if (task.status == ForjaTaskStatus.running)
-                LinearProgressIndicator(
-                    key: const Key('forja-progress'),
-                    minHeight: 3,
-                    // Some agents cannot estimate it.
-                    value: task.progress > 0 ? task.progress / 100 : null),
+              Container(
+                margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                    color: forjaStatusBlock(theme.colorScheme, task.status).$1,
+                    borderRadius: BorderRadius.circular(16)),
+                child: ForjaStatusHeader(task,
+                    labelKey: const Key('forja-task-status')),
+              ),
               Expanded(child: _log(theme, task)),
               _actions(theme, task),
             ]),
@@ -172,10 +202,6 @@ class _ForjaTaskPageState extends State<ForjaTaskPage>
     final scheme = theme.colorScheme;
     final lines = _controller.lines;
     final ending = <Widget>[
-      if (task.status == ForjaTaskStatus.queued)
-        const Padding(
-            padding: EdgeInsets.symmetric(vertical: 8),
-            child: Text('Espera su turno.')),
       if (task.summary?.isNotEmpty ?? false)
         _bubble(theme, scheme.surfaceContainerHigh, Alignment.centerLeft,
             'Resumen del agente', task.summary!),
@@ -194,20 +220,24 @@ class _ForjaTaskPageState extends State<ForjaTaskPage>
     ];
     final count = 1 + lines.length + ending.length;
     // Reversed, so it opens at the end and follows new lines.
-    return ListView.builder(
-      key: const Key('forja-log'),
-      reverse: true,
-      padding: const EdgeInsets.all(12),
-      itemCount: count,
-      itemBuilder: (context, reversed) {
-        final index = count - 1 - reversed;
-        if (index == 0) {
-          return _bubble(theme, scheme.primaryContainer, Alignment.centerRight,
-              'Tu pedido', task.goal);
-        }
-        if (index <= lines.length) return _line(theme, lines[index - 1]);
-        return ending[index - 1 - lines.length];
-      },
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ListView.builder(
+        key: const Key('forja-log'),
+        reverse: true,
+        shrinkWrap: true,
+        padding: const EdgeInsets.all(12),
+        itemCount: count,
+        itemBuilder: (context, reversed) {
+          final index = count - 1 - reversed;
+          if (index == 0) {
+            return _bubble(theme, scheme.primaryContainer,
+                Alignment.centerRight, 'Tu pedido', task.goal);
+          }
+          if (index <= lines.length) return _line(theme, lines[index - 1]);
+          return ending[index - 1 - lines.length];
+        },
+      ),
     );
   }
 
@@ -266,7 +296,7 @@ class _ForjaTaskPageState extends State<ForjaTaskPage>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (_controller.failure case final failure?)
+          if (_repeatFailure ?? _controller.failure case final failure?)
             ForjaFailureCard(failure, onSettings: _settings)
           else if (active && !_controller.connected)
             const ForjaOfflineNote(),
@@ -279,26 +309,46 @@ class _ForjaTaskPageState extends State<ForjaTaskPage>
               icon: const Icon(Icons.stop_circle_outlined),
               label: Text(acting ? 'Frenando…' : 'Frenar'),
             )
-          else if (task.hasChanges)
-            Row(children: [
-              Expanded(
-                child: FilledButton.icon(
-                  key: const Key('forja-review'),
-                  onPressed: _review,
-                  icon: const Icon(Icons.difference_outlined, size: 18),
-                  label: const Text('Ver cambios'),
-                ),
+          else ...[
+            if (task.status != ForjaTaskStatus.succeeded)
+              FilledButton.icon(
+                key: const Key('forja-again'),
+                style: forjaMainButton,
+                onPressed: _repeating ? null : () => _again(task),
+                icon: const Icon(Icons.refresh),
+                label: Text(_repeating ? 'Enviando…' : 'Probar de nuevo'),
+              )
+            else if (task.hasChanges && task.revertedAt == null)
+              FilledButton.icon(
+                key: const Key('forja-see-result'),
+                style: forjaMainButton,
+                onPressed: () => _seeSite(task),
+                icon: const Icon(Icons.phone_iphone_outlined),
+                label: const Text('Ver cómo quedó'),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  key: const Key('forja-revert'),
-                  onPressed: acting ? null : _revert,
-                  icon: const Icon(Icons.undo, size: 18),
-                  label: Text(acting ? 'Volviendo…' : 'Volver a antes'),
+            if (task.hasChanges) ...[
+              const SizedBox(height: 8),
+              Row(children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    key: const Key('forja-review'),
+                    onPressed: _review,
+                    icon: const Icon(Icons.difference_outlined, size: 18),
+                    label: const Text('Ver cambios'),
+                  ),
                 ),
-              ),
-            ]),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    key: const Key('forja-revert'),
+                    onPressed: acting ? null : _revert,
+                    icon: const Icon(Icons.undo, size: 18),
+                    label: Text(acting ? 'Volviendo…' : 'Volver a antes'),
+                  ),
+                ),
+              ]),
+            ],
+          ],
         ],
       ),
     );

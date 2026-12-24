@@ -1,5 +1,3 @@
-import 'dart:math';
-
 import 'package:flutter/material.dart';
 
 import '../application/forja_live.dart';
@@ -14,10 +12,16 @@ import 'forja_widgets.dart';
 /// A project: ask its agent for something, and what was asked before.
 class ForjaProjectPage extends StatefulWidget {
   const ForjaProjectPage(
-      {super.key, required this.service, required this.project});
+      {super.key,
+      required this.service,
+      required this.project,
+      this.request = ''});
 
   final ForjaService service;
   final ForjaProject project;
+
+  /// What to ask the agent as soon as this opens, for a project just created.
+  final String request;
 
   @override
   State<ForjaProjectPage> createState() => _ForjaProjectPageState();
@@ -60,7 +64,11 @@ class _ForjaProjectPageState extends State<ForjaProjectPage>
         if (mounted) setState(() => _connected = value);
       },
     );
-    _load();
+    _goal.text = widget.request;
+    _load().then((_) {
+      // If the agents did not arrive, the request stays written.
+      if (mounted && widget.request.isNotEmpty) _send();
+    });
   }
 
   @override
@@ -124,23 +132,7 @@ class _ForjaProjectPageState extends State<ForjaProjectPage>
     }
   }
 
-  /// The chosen agent, or the real one if there is one: the test agent does
-  /// not do what it is asked.
-  ForjaRunner? get _selected {
-    ForjaRunner? find(bool Function(ForjaRunner) test) => _runners
-        .where((runner) => runner.available && test(runner))
-        .firstOrNull;
-    return find((runner) => runner.id == _runner) ??
-        find((runner) => runner.id != ForjaRunner.testId) ??
-        find((runner) => true);
-  }
-
-  static String _newKey() {
-    final random = Random.secure();
-    return List.generate(
-            16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'))
-        .join();
-  }
+  ForjaRunner? get _selected => pickForjaRunner(_runners, _runner);
 
   Future<void> _send() async {
     final goal = _goal.text.trim();
@@ -148,7 +140,7 @@ class _ForjaProjectPageState extends State<ForjaProjectPage>
     final runner = _selected;
     if (goal.isEmpty || runner == null || _sending) return;
     final request = '${runner.id}\n$goal\n$inspiration';
-    if (_attempt?.$1 != request) _attempt = (request, _newKey());
+    if (_attempt?.$1 != request) _attempt = (request, newForjaRequestKey());
     FocusScope.of(context).unfocus();
     setState(() {
       _sending = true;
@@ -195,6 +187,15 @@ class _ForjaProjectPageState extends State<ForjaProjectPage>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tasks = _tasks;
+    // What runs now, even if newer tasks wait behind it.
+    final current = tasks
+            ?.where((task) => task.status == ForjaTaskStatus.running)
+            .firstOrNull ??
+        tasks?.firstOrNull;
+    final others = [
+      for (final task in tasks ?? <ForjaTask>[])
+        if (task.id != current?.id) task
+    ];
     return Scaffold(
       appBar: AppBar(title: Text(widget.project.name)),
       body: SafeArea(
@@ -209,30 +210,34 @@ class _ForjaProjectPageState extends State<ForjaProjectPage>
                     onRetry: _loading ? null : _load, onSettings: _settings)
               else if (!_connected)
                 const ForjaOfflineNote(),
-              Card(
-                child: ListTile(
-                  key: const Key('forja-open-site'),
-                  contentPadding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
-                  leading: const Icon(Icons.phone_iphone_outlined),
-                  title: const Text('Ver el sitio'),
-                  subtitle: const Text('Como está ahora, sin salir de la app'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => _push(ForjaSitePage(
-                      service: widget.service, projectId: widget.project.id)),
-                ),
-              ),
-              _composer(theme),
-              const SizedBox(height: 20),
-              Text('Tareas', style: theme.textTheme.titleMedium),
-              const SizedBox(height: 8),
               if (tasks == null && _failure == null)
                 const Center(
                     child: Padding(
                         padding: EdgeInsets.all(24),
                         child: CircularProgressIndicator())),
-              if (tasks != null && tasks.isEmpty)
-                const Text('Acá vas a ver el trabajo del agente.'),
-              for (final task in tasks ?? <ForjaTask>[]) _taskTile(theme, task),
+              if (current != null) _currentTask(theme, current),
+              const SizedBox(height: 8),
+              // As wide as the cards around it.
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: OutlinedButton.icon(
+                  key: const Key('forja-open-site'),
+                  style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48)),
+                  onPressed: () => _push(ForjaSitePage(
+                      service: widget.service, projectId: widget.project.id)),
+                  icon: const Icon(Icons.phone_iphone_outlined),
+                  label: const Text('Ver el sitio'),
+                ),
+              ),
+              const SizedBox(height: 8),
+              _composer(theme, first: current == null),
+              if (others.isNotEmpty) ...[
+                const SizedBox(height: 20),
+                Text('Otras tareas', style: theme.textTheme.titleMedium),
+                const SizedBox(height: 8),
+                for (final task in others) _taskTile(theme, task),
+              ],
             ],
           ),
         ),
@@ -240,7 +245,54 @@ class _ForjaProjectPageState extends State<ForjaProjectPage>
     );
   }
 
-  Widget _composer(ThemeData theme) {
+  Widget _currentTask(ThemeData theme, ForjaTask task) {
+    final (background, foreground) =
+        forjaStatusBlock(theme.colorScheme, task.status);
+    return Card(
+      color: background,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: Key('forja-task-${task.id}'),
+        onTap: () => _open(task),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            ForjaStatusHeader(task),
+            const SizedBox(height: 14),
+            Text(task.goal,
+                maxLines: 4,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyLarge?.copyWith(color: foreground)),
+            if (task.revertedAt != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text('Se volvió a antes',
+                    style: TextStyle(
+                        color: foreground, fontWeight: FontWeight.w600)),
+              ),
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(
+                child: Text(
+                    switch (task.status) {
+                      ForjaTaskStatus.running => 'Seguir en vivo',
+                      ForjaTaskStatus.failed => 'Ver qué pasó',
+                      ForjaTaskStatus.succeeded => 'Ver qué hizo',
+                      _ => 'Ver la tarea',
+                    },
+                    style: TextStyle(
+                        color: foreground, fontWeight: FontWeight.w600)),
+              ),
+              Icon(Icons.chevron_right, color: foreground),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _composer(ThemeData theme, {required bool first}) {
     final selected = _selected;
     return Card(
       child: Padding(
@@ -248,6 +300,9 @@ class _ForjaProjectPageState extends State<ForjaProjectPage>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            Text(first ? '¿Por dónde empezamos?' : 'Pedile otra cosa',
+                style: theme.textTheme.titleMedium),
+            const SizedBox(height: 12),
             TextField(
               key: const Key('forja-goal'),
               controller: _goal,
@@ -261,11 +316,14 @@ class _ForjaProjectPageState extends State<ForjaProjectPage>
                   alignLabelWithHint: true,
                   counterText: ''),
             ),
+            ForjaIdeas(ForjaIdeas.forChange, controller: _goal),
             ExpansionTile(
+              key: const Key('forja-more'),
+              // Kept so that what was written there is still sent.
+              maintainState: true,
               tilePadding: EdgeInsets.zero,
               shape: const Border(),
-              title:
-                  Text('Sumar inspiración', style: theme.textTheme.bodyMedium),
+              title: Text('Más opciones', style: theme.textTheme.bodyMedium),
               children: [
                 TextField(
                   key: const Key('forja-inspiration'),
@@ -276,7 +334,7 @@ class _ForjaProjectPageState extends State<ForjaProjectPage>
                   maxLength: 4000,
                   textCapitalization: TextCapitalization.sentences,
                   decoration: const InputDecoration(
-                      labelText: 'Estructura y estilo que te gustan',
+                      labelText: 'Estilo que te gusta',
                       helperText:
                           'Con tus palabras. El agente no copia textos, '
                           'imágenes ni marcas de otros sitios.',
@@ -284,40 +342,46 @@ class _ForjaProjectPageState extends State<ForjaProjectPage>
                       counterText: ''),
                 ),
                 const SizedBox(height: 12),
+                if (_runners.isNotEmpty) ...[
+                  DropdownButtonFormField<String>(
+                    // The default is only known once the agents arrive.
+                    key: Key('forja-runner-${selected?.id}'),
+                    initialValue: selected?.id,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Agente'),
+                    items: [
+                      for (final runner in _runners)
+                        DropdownMenuItem(
+                          value: runner.id,
+                          enabled: runner.available,
+                          child: Text(
+                              runner.available
+                                  ? runner.name
+                                  : '${runner.name} (no disponible)',
+                              overflow: TextOverflow.ellipsis),
+                        ),
+                    ],
+                    onChanged: _sending
+                        ? null
+                        : (value) => setState(() => _runner = value),
+                  ),
+                  if (selected != null && selected.description.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(selected.description,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant)),
+                    ),
+                  const SizedBox(height: 12),
+                ],
               ],
             ),
-            if (_runners.isNotEmpty) ...[
-              DropdownButtonFormField<String>(
-                // The default is only known once the agents arrive.
-                key: Key('forja-runner-${selected?.id}'),
-                initialValue: selected?.id,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Agente'),
-                items: [
-                  for (final runner in _runners)
-                    DropdownMenuItem(
-                      value: runner.id,
-                      enabled: runner.available,
-                      child: Text(
-                          runner.available
-                              ? runner.name
-                              : '${runner.name} (no disponible)',
-                          overflow: TextOverflow.ellipsis),
-                    ),
-                ],
-                onChanged: _sending
-                    ? null
-                    : (value) => setState(() => _runner = value),
+            if (selected?.id == ForjaRunner.testId)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: Text('Es el agente de prueba: escribe una página de '
+                    'ejemplo, no lo que pedís.'),
               ),
-              if (selected != null && selected.description.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(selected.description,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant)),
-                ),
-              const SizedBox(height: 12),
-            ],
             if (_sendFailure case final failure?)
               ForjaFailureCard(failure,
                   onSettings: _settings,
@@ -328,12 +392,17 @@ class _ForjaProjectPageState extends State<ForjaProjectPage>
               listenable: _goal,
               builder: (_, __) => FilledButton.icon(
                 key: const Key('forja-send'),
+                style: forjaMainButton,
                 onPressed:
                     _sending || selected == null || _goal.text.trim().isEmpty
                         ? null
                         : _send,
                 icon: const Icon(Icons.send, size: 18),
-                label: Text(_sending ? 'Enviando…' : 'Darle la tarea'),
+                label: Text(_sending
+                    ? 'Enviando…'
+                    : (_tasks ?? []).any((task) => task.status.isActive)
+                        ? 'Sumar a la cola'
+                        : 'Pedir'),
               ),
             ),
           ],
@@ -343,20 +412,21 @@ class _ForjaProjectPageState extends State<ForjaProjectPage>
   }
 
   Widget _taskTile(ThemeData theme, ForjaTask task) {
-    final (icon, label, color) = forjaStatus(theme.colorScheme, task.status);
+    final (_, label, color) = forjaStatus(theme.colorScheme, task.status);
     return Card(
       child: ListTile(
         key: Key('forja-task-${task.id}'),
-        contentPadding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
-        leading: Icon(icon, color: color),
+        contentPadding: const EdgeInsets.fromLTRB(14, 6, 12, 6),
+        leading: ForjaStatusBadge(task.status),
         title: Text(task.goal, maxLines: 2, overflow: TextOverflow.ellipsis),
-        subtitle: Text([
-          task.status == ForjaTaskStatus.running && task.progress > 0
-              ? '$label ${task.progress}%'
-              : label,
-          forjaDate(task.createdAt),
-          if (task.revertedAt != null) 'Se volvió a antes',
-        ].join(' · ')),
+        subtitle: Text.rich(TextSpan(children: [
+          TextSpan(
+              text: label,
+              style: TextStyle(color: color, fontWeight: FontWeight.w600)),
+          TextSpan(
+              text: ' ${forjaAgo(task.createdAt)}'
+                  '${task.revertedAt == null ? '' : ', se volvió a antes'}'),
+        ])),
         trailing: const Icon(Icons.chevron_right),
         onTap: () => _open(task),
       ),

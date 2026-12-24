@@ -1,5 +1,9 @@
 # Current stage
 
+**Forja easier to use (2026-12-24, branch `forja`):** a project and its first request are created in one step; the last task is a block whose colour says whether the agent works, finished or failed; a failed or stopped task can be asked again; a finished one leads to its site; and example requests, wider buttons and an inviting empty list help to start. It keeps the app's theme and components. The project description is no longer asked for on creation (it is edited in Forja's web).
+
+Checks run on Linux: dart format, `flutter analyze` (0 issues), `flutter test` (472 passed, 2 opt-in skipped; 2 new), Python (171 OK), push lab A–Q and `git diff --check`: all passed. `test/forja_e2e_test.dart` passed against a throwaway Forja and relay. Screens compared before and after as images rendered by `flutter test`. Not verified: the iOS build and an iPhone.
+
 **Forja before TestFlight (2026-12-24, branch `forja`, version 0.2.0):** each project's site opens inside the app (`webview_flutter`, with a one-use address instead of the token), an alert arrives when a Forja agent finishes or fails, through the existing Push Relay, and a tap opens that task. Every failure now has a title, what to do and a button to fix it, and a token revoked while a page is open is reported at once. See ADR-030.
 
 Checks run on Linux: dart format, `flutter analyze` (0 issues), `flutter test` (470 passed, 2 opt-in skipped; 7 new), Python (171 OK), push lab A–Q and `git diff --check`: all passed. `test/forja_e2e_test.dart` passed against a throwaway Forja and a throwaway relay from this branch: the site was opened with the one-use address, which failed the second time, and the relay took the event of the finished task. Chromium also opened and reloaded that address.

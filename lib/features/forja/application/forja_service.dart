@@ -1,9 +1,11 @@
+import 'dart:math';
 import 'dart:convert';
 
 import '../../../core/domain/remote_contracts.dart';
 import '../../notifications/domain/relay_url_policy.dart';
 import '../domain/forja_address_repository.dart';
 import '../domain/forja_api.dart';
+import '../domain/forja_models.dart';
 
 typedef ForjaApiFactory = ForjaApi Function(String origin, String token);
 
@@ -89,4 +91,22 @@ class ForjaService {
     final bytes = await credentials.get(credentialReference(origin));
     return bytes == null || bytes.isEmpty ? null : utf8.decode(bytes);
   }
+}
+
+/// Identifies one request: repeating it after a network failure must not
+/// create the task twice.
+String newForjaRequestKey() {
+  final random = Random.secure();
+  return List.generate(
+      16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+}
+
+/// The [chosen] agent if it can work, or the real one if there is one: the
+/// test agent does not do what it is asked.
+ForjaRunner? pickForjaRunner(List<ForjaRunner> runners, [String? chosen]) {
+  ForjaRunner? find(bool Function(ForjaRunner) test) =>
+      runners.where((runner) => runner.available && test(runner)).firstOrNull;
+  return find((runner) => runner.id == chosen) ??
+      find((runner) => runner.id != ForjaRunner.testId) ??
+      find((runner) => true);
 }

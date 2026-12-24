@@ -22,7 +22,7 @@ class ForjaNewProjectPage extends StatefulWidget {
 
 class _ForjaNewProjectPageState extends State<ForjaNewProjectPage> {
   final _name = TextEditingController();
-  final _description = TextEditingController();
+  final _goal = TextEditingController();
   final _url = TextEditingController();
   List<ForjaTemplate>? _templates;
 
@@ -47,7 +47,7 @@ class _ForjaNewProjectPageState extends State<ForjaNewProjectPage> {
   @override
   void dispose() {
     _name.dispose();
-    _description.dispose();
+    _goal.dispose();
     _url.dispose();
     super.dispose();
   }
@@ -112,14 +112,15 @@ class _ForjaNewProjectPageState extends State<ForjaNewProjectPage> {
     try {
       final project = await (await widget.service.api()).createProject(
         name: name,
-        description: _description.text.trim(),
+        description: '',
         kind: kind,
         source: source,
       );
       if (!mounted) return;
+      final goal = _goal.text.trim();
       await Navigator.of(context).pushReplacement<void, void>(MaterialPageRoute(
-          builder: (_) =>
-              ForjaProjectPage(service: widget.service, project: project)));
+          builder: (_) => ForjaProjectPage(
+              service: widget.service, project: project, request: goal)));
     } on ForjaFailure catch (failure) {
       if (!mounted) return;
       setState(() {
@@ -131,7 +132,6 @@ class _ForjaNewProjectPageState extends State<ForjaNewProjectPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Nuevo proyecto')),
       body: SafeArea(
@@ -143,43 +143,46 @@ class _ForjaNewProjectPageState extends State<ForjaNewProjectPage> {
               controller: _name,
               maxLength: 80,
               textCapitalization: TextCapitalization.sentences,
-              decoration:
-                  const InputDecoration(labelText: 'Nombre', counterText: ''),
+              decoration: const InputDecoration(
+                  labelText: 'Nombre del proyecto', counterText: ''),
             ),
             const SizedBox(height: 12),
             TextField(
-              key: const Key('forja-project-description'),
-              controller: _description,
-              maxLength: 500,
-              minLines: 2,
-              maxLines: 5,
+              key: const Key('forja-project-goal'),
+              controller: _goal,
+              maxLength: 8000,
+              minLines: 3,
+              maxLines: 10,
               textCapitalization: TextCapitalization.sentences,
               decoration: const InputDecoration(
-                  labelText: 'Descripción (opcional)',
-                  helperText: 'Los agentes la leen en cada tarea.',
+                  labelText: 'Qué querés que haga',
+                  alignLabelWithHint: true,
                   counterText: ''),
             ),
-            const SizedBox(height: 20),
-            Text('Con qué empezar', style: theme.textTheme.titleMedium),
+            ForjaIdeas(ForjaIdeas.forNew, controller: _goal),
             const SizedBox(height: 4),
-            RadioGroup<String>(
-              groupValue: _source,
-              onChanged: (value) {
-                if (!_busy && value != null) setState(() => _source = value);
-              },
-              child: Column(children: [
+            DropdownButtonFormField<String>(
+              // The default is only known once the templates arrive.
+              key: Key('forja-source-${_templates == null}'),
+              initialValue: _source,
+              isExpanded: true,
+              decoration: InputDecoration(
+                  labelText: 'Empezar con',
+                  helperText: _sourceHint(),
+                  helperMaxLines: 4),
+              items: [
                 for (final template in _templates ?? <ForjaTemplate>[])
-                  _option('template:${template.id}', template.name,
-                      template.description),
-                _option('blank', 'En blanco',
-                    'Sin archivos: los escribe el agente.'),
-                _option('git', 'Desde Git',
-                    'Trae los archivos de un repositorio público tuyo.'),
+                  _option('template:${template.id}', template.name),
+                _option('blank', 'En blanco'),
+                _option('git', 'Un repositorio de Git'),
                 if (widget.projects.isNotEmpty)
-                  _option('project', 'Copiar un sitio tuyo',
-                      'Empieza con los archivos de otro proyecto.'),
-              ]),
+                  _option('project', 'Una copia de otro proyecto'),
+              ],
+              onChanged: _busy
+                  ? null
+                  : (value) => setState(() => _source = value ?? _source),
             ),
+            const SizedBox(height: 12),
             if (_source == 'git')
               TextField(
                 key: const Key('forja-project-url'),
@@ -197,7 +200,7 @@ class _ForjaNewProjectPageState extends State<ForjaNewProjectPage> {
                 initialValue: _copied ?? widget.projects.first.id,
                 isExpanded: true,
                 decoration:
-                    const InputDecoration(labelText: 'Sitio para copiar'),
+                    const InputDecoration(labelText: 'Proyecto para copiar'),
                 items: [
                   for (final project in widget.projects)
                     DropdownMenuItem(
@@ -217,10 +220,18 @@ class _ForjaNewProjectPageState extends State<ForjaNewProjectPage> {
                       ? 'Antes de repetirlo, fijate si el proyecto ya aparece '
                           'en la lista.'
                       : null),
-            FilledButton(
-              key: const Key('forja-create-project'),
-              onPressed: _busy ? null : _create,
-              child: Text(_busy ? 'Creando…' : 'Crear proyecto'),
+            ListenableBuilder(
+              listenable: _goal,
+              builder: (_, __) => FilledButton(
+                key: const Key('forja-create-project'),
+                style: forjaMainButton,
+                onPressed: _busy ? null : _create,
+                child: Text(_busy
+                    ? 'Creando…'
+                    : _goal.text.trim().isEmpty
+                        ? 'Crear proyecto'
+                        : 'Crear y empezar'),
+              ),
             ),
           ],
         ),
@@ -228,12 +239,20 @@ class _ForjaNewProjectPageState extends State<ForjaNewProjectPage> {
     );
   }
 
-  Widget _option(String value, String title, String detail) =>
-      RadioListTile<String>(
-        key: Key('forja-source-$value'),
-        value: value,
-        contentPadding: EdgeInsets.zero,
-        title: Text(title),
-        subtitle: detail.isEmpty ? null : Text(detail),
-      );
+  DropdownMenuItem<String> _option(String value, String title) =>
+      DropdownMenuItem(
+          value: value,
+          child: Text(title,
+              key: Key('forja-source-$value'),
+              overflow: TextOverflow.ellipsis));
+
+  String? _sourceHint() => switch (_source) {
+        'blank' => 'Sin archivos: los escribe el agente.',
+        'git' => 'Trae los archivos de un repositorio público tuyo.',
+        'project' => 'No se copian sus variables ni sus dominios.',
+        final value => _templates
+            ?.where((template) => 'template:${template.id}' == value)
+            .firstOrNull
+            ?.description,
+      };
 }

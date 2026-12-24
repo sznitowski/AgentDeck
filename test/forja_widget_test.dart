@@ -9,6 +9,7 @@ import 'package:agentdeck/features/forja/domain/forja_api.dart';
 import 'package:agentdeck/features/forja/domain/forja_models.dart';
 import 'package:agentdeck/features/forja/presentation/forja_page.dart';
 import 'package:agentdeck/features/forja/presentation/forja_task_page.dart';
+import 'package:agentdeck/features/forja/presentation/forja_widgets.dart';
 import 'package:agentdeck/features/notifications/infrastructure/push_notification_service_impl.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -110,11 +111,11 @@ void main() {
   testWidgets('shows which projects have an agent at work, live',
       (tester) async {
     await open(tester);
-    expect(find.text('Landing'), findsOneWidget);
+    expect(find.text('Pedile algo al agente'), findsOneWidget);
     api.replaceTask(forjaTask('t1'));
     api.push(const ForjaEvent(id: 1, type: 'task.updated', projectId: 'p1'));
     await settle(tester);
-    expect(find.text('Agente: trabajando'), findsOneWidget);
+    expect(find.textContaining('Trabajando'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     expect(api.openStreams, 0);
   });
@@ -311,7 +312,9 @@ void main() {
 
     await tap(tester, 'forja-new-project');
     await tester.enterText(find.byKey(const Key('forja-project-name')), 'Repo');
-    await tap(tester, 'forja-source-git');
+    await tap(tester, 'forja-source-false');
+    await tester.tap(find.text('Un repositorio de Git').last);
+    await settle(tester);
     await tap(tester, 'forja-create-project');
     expect(find.text('Escribí la dirección del repositorio.'), findsOneWidget);
     await tester.ensureVisible(find.byKey(const Key('forja-project-url')));
@@ -350,7 +353,7 @@ void main() {
         summary: 'Hice la portada.'));
     api.push(const ForjaEvent(id: 2, type: 'task.updated', taskId: 't1'));
     await settle(tester);
-    expect(find.text('Terminada'), findsOneWidget);
+    expect(find.text('Listo'), findsOneWidget);
     expect(find.text('Hice la portada.'), findsOneWidget);
     expect(find.byKey(const Key('forja-cancel')), findsNothing);
 
@@ -379,6 +382,57 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('creates a project and starts its agent in one step',
+      (tester) async {
+    await open(tester);
+    await tap(tester, 'forja-new-project');
+    await tester.enterText(
+        find.byKey(const Key('forja-project-name')), 'De una vez');
+    final idea = find.text(ForjaIdeas.forNew[1]);
+    await tester.ensureVisible(idea);
+    await tester.pump();
+    await tester.tap(idea);
+    await settle(tester);
+    expect(find.text('Crear y empezar'), findsOneWidget);
+    await tap(tester, 'forja-create-project');
+    await settle(tester);
+    expect(api.calls, contains('createTask:claude-code'));
+    expect(find.byType(ForjaTaskPage), findsOneWidget);
+    expect(find.text('Trabajando'), findsOneWidget);
+    // Back leads to the project, with nothing left to send twice.
+    await tester.pageBack();
+    await settle(tester);
+    expect(find.text('De una vez'), findsOneWidget);
+    expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('forja-goal')))
+            .controller!
+            .text,
+        isEmpty);
+    expect(api.keys, hasLength(1));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('asks again for what failed', (tester) async {
+    api.replaceTask(forjaTask('t9',
+        status: ForjaTaskStatus.failed, error: 'Se cortó', goal: 'Un mapa'));
+    await open(tester);
+    await tap(tester, 'forja-project-p1');
+    expect(find.text('Ver qué pasó'), findsOneWidget);
+    await tap(tester, 'forja-task-t9');
+    api.failure = const ForjaFailure(ForjaFailureKind.unreachable);
+    await tap(tester, 'forja-again');
+    expect(find.byKey(const Key('forja-error')), findsWidgets);
+    api.failure = null;
+    await tap(tester, 'forja-again');
+    // The same key: the first attempt may have arrived.
+    expect(api.keys, hasLength(2));
+    expect(api.keys.toSet(), hasLength(1));
+    expect(find.text('Trabajando'), findsOneWidget);
+    expect(find.text('Un mapa'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('stops an agent after confirming', (tester) async {
     api.replaceTask(forjaTask('t1', progress: 40));
     await open(tester);
@@ -388,7 +442,7 @@ void main() {
     await tap(tester, 'forja-cancel');
     expect(api.calls, isNot(contains('cancel')));
     await tap(tester, 'forja-confirm');
-    expect(find.text('Frenada'), findsOneWidget);
+    expect(find.text('Frenado'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

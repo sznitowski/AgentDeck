@@ -29,8 +29,8 @@ class _ForjaPageState extends State<ForjaPage> with WidgetsBindingObserver {
   late final ForjaLive _live;
   List<ForjaProject>? _projects;
 
-  /// Active tasks by project.
-  Map<String, ForjaTaskStatus> _active = {};
+  /// The task that matters in each project: what runs, or else the newest.
+  Map<String, ForjaTask> _last = {};
   ForjaFailure? _failure;
   bool _loading = false;
 
@@ -101,18 +101,20 @@ class _ForjaPageState extends State<ForjaPage> with WidgetsBindingObserver {
     try {
       final api = await widget.service.api();
       final cursor = await api.lastEventId();
-      final (projects, running, queued) = await (
-        api.projects(),
-        api.tasks(status: ForjaTaskStatus.running),
-        api.tasks(status: ForjaTaskStatus.queued),
-      ).wait;
+      final (projects, tasks) = await (api.projects(), api.tasks()).wait;
       if (!mounted) return;
       setState(() {
-        _projects = projects;
-        _active = {
-          for (final task in queued) task.projectId: task.status,
-          for (final task in running) task.projectId: task.status,
+        _last = {
+          for (final task in tasks.reversed) task.projectId: task,
+          for (final task in tasks)
+            if (task.status == ForjaTaskStatus.running) task.projectId: task,
         };
+        bool active(ForjaProject project) =>
+            _last[project.id]?.status.isActive ?? false;
+        _projects = [
+          ...projects.where(active),
+          ...projects.where((project) => !active(project)),
+        ];
         _failure = null;
       });
       if (!_covered) _live.start(cursor);
@@ -200,6 +202,7 @@ class _ForjaPageState extends State<ForjaPage> with WidgetsBindingObserver {
           const SizedBox(height: 14),
           FilledButton(
             key: const Key('forja-configure'),
+            style: forjaMainButton,
             onPressed: _settings,
             child: const Text('Configurar'),
           ),
@@ -211,10 +214,27 @@ class _ForjaPageState extends State<ForjaPage> with WidgetsBindingObserver {
   List<Widget> _list(List<ForjaProject> projects) {
     final theme = Theme.of(context);
     return [
-      Align(
-        alignment: Alignment.centerLeft,
+      if (projects.isEmpty)
+        Padding(
+          key: const Key('forja-empty'),
+          padding: const EdgeInsets.fromLTRB(4, 24, 4, 20),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(Icons.local_fire_department_outlined,
+                size: 44, color: theme.colorScheme.primary),
+            const SizedBox(height: 12),
+            Text('Hagamos tu primer sitio',
+                style: theme.textTheme.headlineSmall),
+            const SizedBox(height: 8),
+            const Text('Ponele un nombre y contá qué querés. El agente lo arma '
+                'y vos lo ves crecer.'),
+          ]),
+        ),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
         child: FilledButton.icon(
           key: const Key('forja-new-project'),
+          style: forjaMainButton,
           onPressed: () => _push(
               ForjaNewProjectPage(service: widget.service, projects: projects)),
           icon: const Icon(Icons.add),
@@ -222,50 +242,32 @@ class _ForjaPageState extends State<ForjaPage> with WidgetsBindingObserver {
         ),
       ),
       const SizedBox(height: 12),
-      if (projects.isEmpty)
-        const Card(
-          key: Key('forja-empty'),
-          child: Padding(
-            padding: EdgeInsets.all(18),
-            child: Text('Todavía no hay proyectos. Creá el primero y pedile al '
-                'agente lo que necesites.'),
-          ),
-        ),
-      for (final project in projects)
-        Card(
-          child: ListTile(
-            key: Key('forja-project-${project.id}'),
-            contentPadding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
-            leading: Icon(switch (project.kind) {
-              'app' => Icons.widgets_outlined,
-              _ => Icons.language_outlined,
-            }),
-            title: Text(project.name),
-            subtitle: _subtitle(theme, project),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => _push(
-                ForjaProjectPage(service: widget.service, project: project)),
-          ),
-        ),
+      for (final project in projects) _projectTile(theme, project),
     ];
   }
 
-  Widget _subtitle(ThemeData theme, ForjaProject project) {
-    final status = _active[project.id];
-    if (status == null) {
-      return Text(
-          project.description.isEmpty ? project.kindLabel : project.description,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis);
-    }
-    final (icon, label, color) = forjaStatus(theme.colorScheme, status);
-    return Row(children: [
-      Icon(icon, size: 16, color: color),
-      const SizedBox(width: 6),
-      Expanded(
-        child: Text('Agente: ${label.toLowerCase()}',
-            style: TextStyle(color: color)),
+  Widget _projectTile(ThemeData theme, ForjaProject project) {
+    final task = _last[project.id];
+    return Card(
+      child: ListTile(
+        key: Key('forja-project-${project.id}'),
+        contentPadding: const EdgeInsets.fromLTRB(14, 6, 12, 6),
+        leading: ForjaStatusBadge(task?.status),
+        title: Text(project.name, style: theme.textTheme.titleMedium),
+        subtitle: task == null
+            ? const Text('Pedile algo al agente')
+            : Text.rich(TextSpan(children: [
+                TextSpan(
+                    text: forjaStatus(theme.colorScheme, task.status).$2,
+                    style: TextStyle(
+                        color: forjaStatus(theme.colorScheme, task.status).$3,
+                        fontWeight: FontWeight.w600)),
+                TextSpan(text: ' ${forjaAgo(task.createdAt)}'),
+              ])),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () =>
+            _push(ForjaProjectPage(service: widget.service, project: project)),
       ),
-    ]);
+    );
   }
 }

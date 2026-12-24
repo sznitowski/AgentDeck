@@ -144,6 +144,7 @@ class ForjaTask {
     required this.runner,
     required this.status,
     required this.createdAt,
+    this.inspiration = '',
     this.progress = 0,
     this.summary,
     this.error,
@@ -159,6 +160,7 @@ class ForjaTask {
         status: ForjaTaskStatus.values.asNameMap()[json['status']] ??
             (throw const FormatException('Unexpected task status')),
         createdAt: _date(json, 'createdAt'),
+        inspiration: json['inspiration'] as String? ?? '',
         progress: (json['progress'] as num?)?.round() ?? 0,
         summary: json['summary'] as String?,
         error: json['error'] as String?,
@@ -172,6 +174,7 @@ class ForjaTask {
   final String runner;
   final ForjaTaskStatus status;
   final DateTime createdAt;
+  final String inspiration;
 
   /// 0 to 100. Agents that cannot estimate it stay at 0.
   final int progress;
@@ -189,6 +192,7 @@ class ForjaTask {
         runner: runner,
         status: status,
         createdAt: createdAt,
+        inspiration: inspiration,
         progress: value,
         summary: summary,
         error: error,

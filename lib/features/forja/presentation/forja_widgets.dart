@@ -19,6 +19,190 @@ String forjaDate(DateTime date) {
       '${two(local.hour)}:${two(local.minute)}';
 }
 
+/// How long ago, or the date if it was over a week ago.
+String forjaAgo(DateTime date) {
+  final passed = DateTime.now().difference(date);
+  if (passed.inMinutes < 1) return 'recién';
+  if (passed.inHours < 1) return 'hace ${passed.inMinutes} min';
+  if (passed.inDays < 1) return 'hace ${passed.inHours} h';
+  if (passed.inDays < 7) {
+    return passed.inDays == 1 ? 'ayer' : 'hace ${passed.inDays} días';
+  }
+  return forjaDate(date);
+}
+
+/// The main button of a screen: wide and tall enough for a thumb.
+final forjaMainButton =
+    FilledButton.styleFrom(minimumSize: const Size.fromHeight(48));
+
+/// Background and text of the block that says how a task is going.
+(Color, Color) forjaStatusBlock(ColorScheme scheme, ForjaTaskStatus status) =>
+    switch (status) {
+      ForjaTaskStatus.running => (
+          scheme.primaryContainer,
+          scheme.onPrimaryContainer
+        ),
+      ForjaTaskStatus.succeeded => (
+          scheme.tertiaryContainer,
+          scheme.onTertiaryContainer
+        ),
+      ForjaTaskStatus.failed => (
+          scheme.errorContainer,
+          scheme.onErrorContainer
+        ),
+      _ => (scheme.surfaceContainerHigh, scheme.onSurface),
+    };
+
+/// The state of a task as an icon on its colour. Without one, an invitation.
+class ForjaStatusBadge extends StatelessWidget {
+  const ForjaStatusBadge(this.status, {super.key});
+
+  final ForjaTaskStatus? status;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final status = this.status;
+    final (background, foreground) = status == null
+        ? (scheme.surfaceContainerHigh, scheme.onSurfaceVariant)
+        : forjaStatusBlock(scheme, status);
+    final icon = status == null ? Icons.add : forjaStatus(scheme, status).$1;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 500),
+      width: 44,
+      height: 44,
+      decoration: BoxDecoration(
+          color: background, borderRadius: BorderRadius.circular(12)),
+      child: status == ForjaTaskStatus.running
+          ? _Turning(child: Icon(icon, color: foreground))
+          : Icon(icon, color: foreground),
+    );
+  }
+}
+
+/// Turns while an agent works, unless the phone asks for less motion.
+class _Turning extends StatefulWidget {
+  const _Turning({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_Turning> createState() => _TurningState();
+}
+
+class _TurningState extends State<_Turning>
+    with SingleTickerProviderStateMixin {
+  late final _turn =
+      AnimationController(vsync: this, duration: const Duration(seconds: 2));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _turn.stop();
+    } else if (!_turn.isAnimating) {
+      _turn.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _turn.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      RotationTransition(turns: _turn, child: widget.child);
+}
+
+/// How a task is going, readable at arm's length.
+class ForjaStatusHeader extends StatelessWidget {
+  const ForjaStatusHeader(this.task, {super.key, this.labelKey});
+
+  final ForjaTask task;
+  final Key? labelKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final (_, foreground) = forjaStatusBlock(theme.colorScheme, task.status);
+    final running = task.status == ForjaTaskStatus.running;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        ForjaStatusBadge(task.status),
+        const SizedBox(width: 12),
+        Expanded(
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(
+                running && task.progress > 0
+                    ? 'Trabajando ${task.progress}%'
+                    : forjaStatus(theme.colorScheme, task.status).$2,
+                key: labelKey,
+                style: theme.textTheme.titleLarge
+                    ?.copyWith(color: foreground, fontWeight: FontWeight.w600)),
+            Text(
+                task.status == ForjaTaskStatus.queued
+                    ? 'Empieza cuando termine la anterior'
+                    : 'Pedido ${forjaAgo(task.createdAt)}',
+                style: TextStyle(color: foreground)),
+          ]),
+        ),
+      ]),
+      if (running) ...[
+        const SizedBox(height: 14),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: LinearProgressIndicator(
+              key: const Key('forja-progress'),
+              minHeight: 8,
+              backgroundColor: Colors.black26,
+              // Some agents cannot estimate it.
+              value: task.progress > 0 ? task.progress / 100 : null),
+        ),
+      ],
+    ]);
+  }
+}
+
+/// Requests to start from, one tap away.
+class ForjaIdeas extends StatelessWidget {
+  const ForjaIdeas(this.ideas, {super.key, required this.controller});
+
+  static const forNew = [
+    'Una página para mi negocio, con horarios y contacto',
+    'Un portfolio con mis trabajos',
+    'Una invitación para un cumpleaños',
+  ];
+  static const forChange = [
+    'Cambiá los colores y la letra',
+    'Sumá un formulario de contacto',
+    'Mejorá los textos',
+  ];
+
+  final List<String> ideas;
+  final TextEditingController controller;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: controller,
+        builder: (context, _) => controller.text.isNotEmpty
+            ? const SizedBox(height: 12)
+            : SingleChildScrollView(
+                key: const Key('forja-ideas'),
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(spacing: 8, children: [
+                  for (final idea in ideas)
+                    ActionChip(
+                        label: Text(idea),
+                        onPressed: () => controller.text = idea),
+                ]),
+              ),
+      );
+}
+
 /// Icon, label and colour of a task's state, with the meanings Desarrollo uses.
 (IconData, String, Color) forjaStatus(
         ColorScheme scheme, ForjaTaskStatus status) =>
@@ -35,13 +219,13 @@ String forjaDate(DateTime date) {
         ),
       ForjaTaskStatus.succeeded => (
           Icons.check_circle_outline,
-          'Terminada',
+          'Listo',
           scheme.tertiary
         ),
       ForjaTaskStatus.failed => (Icons.error_outline, 'Falló', scheme.error),
       ForjaTaskStatus.cancelled => (
           Icons.stop_circle_outlined,
-          'Frenada',
+          'Frenado',
           scheme.onSurfaceVariant
         ),
     };

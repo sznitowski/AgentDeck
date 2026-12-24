@@ -127,3 +127,5 @@ Added on 2026-12-24 (ADR-030): sites inside the app, alerts when an agent finish
 Alerts need one step on the server, with Apple's push key (`.p8`, its Key ID and the Team ID): `sudo bash deploy/vps/activar-avisos.sh`. The installed relay is still `0120dcc`, which does not contact Apple; the script installs the checkout's version, configures the key and prints a pairing code. Then, on the iPhone: Settings › Push Notifications (endpoint, code, Enable Notifications) and Settings › Forja › Probar un aviso. The script was tried only with stand-ins for root, systemd and Apple.
 
 Check on the iPhone: a site opens and reloads, a link to elsewhere is not followed, the alert arrives with the app closed, and a tap opens the task.
+
+Also on 2026-12-24, the Forja screens were made easier to use. Shared pieces are in `forja_widgets.dart`: `ForjaStatusHeader` and `ForjaStatusBadge` (state by colour), `ForjaIdeas` and `forjaMainButton`. A new project passes its first request to `ForjaProjectPage(request:)`, which sends it and opens the task; if sending fails, the text stays in the form.
