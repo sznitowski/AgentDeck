@@ -13,6 +13,7 @@ class HomePage extends StatefulWidget {
     required this.openProjects,
     required this.openDevelopment,
     required this.openAssistant,
+    this.openForja,
   });
 
   final NotificationCoordinator? notifications;
@@ -20,6 +21,7 @@ class HomePage extends StatefulWidget {
   final VoidCallback openProjects;
   final VoidCallback openDevelopment;
   final VoidCallback openAssistant;
+  final VoidCallback? openForja;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -99,6 +101,12 @@ class _HomePageState extends State<HomePage> {
                         onPressed: widget.openAssistant,
                         child: const Text('Asistente IA'),
                       ),
+                      if (widget.openForja != null)
+                        OutlinedButton(
+                          key: const Key('home-open-forja'),
+                          onPressed: widget.openForja,
+                          child: const Text('Forja'),
+                        ),
                     ],
                   ),
                 ],

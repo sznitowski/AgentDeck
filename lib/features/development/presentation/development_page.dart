@@ -38,6 +38,7 @@ class DevelopmentPage extends StatefulWidget {
     this.openServers,
     this.openProjects,
     this.openAgents,
+    this.openForja,
   });
 
   final SshConnectionService? connection;
@@ -57,6 +58,7 @@ class DevelopmentPage extends StatefulWidget {
   final VoidCallback? openServers;
   final VoidCallback? openProjects;
   final VoidCallback? openAgents;
+  final VoidCallback? openForja;
 
   @override
   State<DevelopmentPage> createState() => _DevelopmentPageState();
@@ -326,6 +328,18 @@ class _DevelopmentPageState extends State<DevelopmentPage> {
                 ),
             ]),
             const SizedBox(height: 16),
+            if (widget.openForja != null)
+              Card(
+                child: ListTile(
+                  key: const Key('dev-open-forja'),
+                  leading: Icon(Icons.local_fire_department_outlined,
+                      color: theme.colorScheme.primary),
+                  title: const Text('Forja'),
+                  subtitle: const Text('Tus proyectos web y sus agentes'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: widget.openForja,
+                ),
+              ),
             ..._body(theme),
           ],
         ),

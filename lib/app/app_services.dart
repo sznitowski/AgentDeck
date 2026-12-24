@@ -13,6 +13,9 @@ import '../features/connections/domain/ssh_models.dart';
 import '../features/connections/infrastructure/dart_ssh_transport.dart';
 import '../features/connections/infrastructure/file_known_host_repository.dart';
 import '../features/connections/infrastructure/platform_secure_credential_store.dart';
+import '../features/forja/application/forja_service.dart';
+import '../features/forja/infrastructure/file_forja_address_repository.dart';
+import '../features/forja/infrastructure/http_forja_api.dart';
 import '../features/notifications/application/notification_coordinator.dart';
 import '../features/notifications/application/push_registration_service.dart';
 import '../features/notifications/application/push_relay_pairing_service.dart';
@@ -69,6 +72,7 @@ class AgentDeckServices {
     required this.pushRegistration,
     required this.panelSync,
     required this.transfer,
+    required this.forja,
   });
 
   final ServerProfileRepository profiles;
@@ -92,6 +96,7 @@ class AgentDeckServices {
   final PushRegistrationService pushRegistration;
   final PanelSyncService panelSync;
   final TransferService transfer;
+  final ForjaService forja;
 
   static Future<AgentDeckServices> bootstrap({
     Directory? directory,
@@ -105,6 +110,7 @@ class AgentDeckServices {
     ProjectProfileRepository? projectProfileRepository,
     KnownHostRepository? knownHostRepository,
     AgentInstanceRepository? agentInstanceRepository,
+    ForjaApiFactory? forjaApi,
   }) async {
     final root = directory ?? await getApplicationSupportDirectory();
     final profiles = serverProfileRepository ??
@@ -139,6 +145,8 @@ class AgentDeckServices {
         '${root.path}${Platform.pathSeparator}agentdeck_panel_links.json')));
     final panelConnections = FilePanelConnectionRepository(JsonFileStore(File(
         '${root.path}${Platform.pathSeparator}agentdeck_panel_connection.json')));
+    final forjaAddress = FileForjaAddressRepository(JsonFileStore(
+        File('${root.path}${Platform.pathSeparator}agentdeck_forja.json')));
     final credentials = PlatformSecureCredentialStore(secretBackend ??
         const FlutterSecureStorageBackend(FlutterSecureStorage(
           iOptions: IOSOptions(
@@ -159,6 +167,7 @@ class AgentDeckServices {
     await relayConfig.readCheck();
     await panelLinks.readCheck();
     await panelConnections.readCheck();
+    await forjaAddress.readCheck();
 
     final connection = SshConnectionService(
       credentials: credentials,
@@ -232,6 +241,12 @@ class AgentDeckServices {
         credentials: credentials,
         knownHosts: hosts,
         connection: connection,
+      ),
+      forja: ForjaService(
+        addresses: forjaAddress,
+        credentials: credentials,
+        connect: forjaApi ??
+            (origin, token) => HttpForjaApi(origin: origin, token: token),
       ),
     );
   }

@@ -110,3 +110,16 @@ Known gaps:
 - `askAssistant` still calls `/usr/local/bin/agentdeck-ai`, which is only in `~/.local/bin` on the VPS (from the previous round).
 
 Codemagic build 6 (`ios-testflight`, branch `codex/agentdeck-mobile-beta` at `bb9763f`, started manually by the owner) failed at step 5 of `tool/ci_verify.sh`. Flutter's 434 tests passed there; one of the 171 Python tests failed. `test_revocations_survive_a_crash_during_a_write` stages a crash in the middle of a write by shrinking SQLite's page cache so that an uncommitted update spills pages into the database file. Its setup check showed that the macOS machine's SQLite kept those pages in memory, so the crash could not be staged. The panel only runs on Linux. The test now calls `skipTest` with that reason when staging fails, and still runs on Windows (verified, 171 OK) and Linux. A local run with the spill neutralized confirmed the skip path. The push lab and `tool/ci_verify.sh` have not changed since the last green Codemagic build (`b4a36a0`). The panel's server code since then only adds files. The tag `ios-beta-2026-12-23` stays on `bb9763f`, since moving a pushed tag would rewrite it; the owner starts the next run manually on the branch.
+
+Forja section (2026-12-24, branch `forja`; ADR-029). Code in `lib/features/forja/`; the API is documented in `forja-back/docs/API.md`. It needs the Forja version that returns `revertedAt` in tasks; with an older one it works, but the task does not show that it was reverted.
+
+To repeat the end-to-end check, start a throwaway Forja with its own data folder and run `test/forja_e2e_test.dart` with the variables in its header. Through Forja's web server the host must be `localhost`, since that server does not pass API calls made to `127.0.0.1`.
+
+Pending for the iPhone:
+1. Connect Forja to Tailscale (steps in `forja-back/docs/SERVER.md`), which gives the address.
+2. In Forja's web, Ajustes › Acceso para otras apps, create a token that can make changes.
+3. Build with Codemagic `ios-testflight` on the branch `forja`, started by hand or with a new `ios-beta-*` tag.
+4. On the iPhone, with Tailscale connected: Settings › Forja, address and token, Guardar y probar.
+5. Give a task, lock the phone during it, come back and check that the log caught up. Then stop another one, review changes and revert.
+
+Known limits: site previews are not shown in the app (they need the web session), and there are no push alerts from Forja in AgentDeck.

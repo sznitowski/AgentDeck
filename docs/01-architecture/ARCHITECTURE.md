@@ -144,3 +144,15 @@ See ADR-026 and SECURITY_MODEL § Prompt copilot surface.
 - **Theme** (`lib/app/agentdeck_theme.dart`): a dark warm palette (`AgentDeckColors`, `agentDeckColorScheme`) with an ember orange primary, gold secondary and teal tertiary. It rounds cards (16), buttons and inputs (12) and dialogs (20), and uses floating snackbars. Home and the notification center use the palette instead of fixed blues.
 
 See ADR-027, ADR-028, SECURITY_MODEL § Device transfer surface and § Desarrollo surface.
+
+## Forja (2026-12-24)
+
+`lib/features/forja/`:
+- `domain/`: `forja_models.dart` (records with tolerant parsing), `forja_api.dart` (the `ForjaApi` contract and `ForjaFailure`, with messages for the owner), `forja_address_repository.dart`, and `forja_diff_files.dart`, which splits a task's diff and reuses `GitDiffParser`.
+- `infrastructure/`: `HttpForjaApi` (`dart:io`, JSON and Server-Sent Events) and `FileForjaAddressRepository`.
+- `application/`: `ForjaService` (address, token, checked save), `ForjaLive` (events with reconnection from the cursor) and `ForjaTaskController` (one task: log, progress, stop, revert).
+- `presentation/`: projects, new project, project, task, changes and settings pages.
+
+`AgentDeckServices.forja` composes it. `NavigationShell` opens it from Desarrollo and Home, and Settings opens its configuration. It does not use the SSH connection.
+
+See ADR-029 and SECURITY_MODEL § Forja surface.

@@ -1,5 +1,13 @@
 # Current stage
 
+**Forja section (2026-12-24, branch `forja`, from `codex/agentdeck-mobile-beta`):** the owner asked to manage Forja, their own server of web projects and agents, from AgentDeck. Forja opens from Desarrollo and Home: projects, new project, a request to the agent, its live log, stop, changes by file and revert. Settings › Forja holds the address (HTTPS, editable) and the token (Keychain). See ADR-029.
+
+Checks run on Linux (Flutter 3.47.5): dart format, `flutter analyze` (0 issues), `flutter test` (463 passed, 2 opt-in skipped; 29 new), Python (171 OK), push lab A–Q and `git diff --check`: all passed. The opt-in `test/forja_e2e_test.dart` passed against a real throwaway Forja, through its web server and with its simulated agent: create, follow live, stop, changes, revert, and wrong and read-only tokens.
+
+Not verified: the iOS build (no Mac here), the Keychain and the background behaviour on an iPhone, and the connection through Tailscale, whose address does not exist yet.
+
+Next: the owner connects Forja to Tailscale, creates a token with write access in Forja's web and installs a TestFlight build with this branch (steps in HANDOFF).
+
 **Desarrollo, device transfer and theme (2026-12-23):** the owner asked for a full analysis and tests, and a TestFlight build with every change that starts with their configuration and access to the repositories and the server. They want to develop from the iPhone with minimal participation: watch Claude work, have another agent read its answers and propose the next request, and only accept and choose. They chose to have the Windows app pass everything to the iPhone, and to see the agent's questions as buttons that they always tap themselves. This round adds:
 
 1. **Device transfer** (ADR-027). Settings › «Pasar configuración a otro dispositivo» seals servers (keys, passphrases, verified host keys) and projects in an AES-256-GCM package under a one-time code of 16 characters (scrypt). The package is copied or left in the server mailbox. Settings › «Recibir configuración», or Desarrollo's welcome card, previews it and imports it into the Keychain.

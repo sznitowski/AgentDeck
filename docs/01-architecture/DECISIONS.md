@@ -427,3 +427,25 @@ Alternatives considered:
 - Digit keys: some prompts confirm on the digit itself, before the selection can be checked.
 - Claude Code's permission hooks or SDK: they change how the agent starts on the server and add a channel. tmux works with the sessions that already run.
 - An Anthropic API key for the supervisor: possible later if the subscription's limits bite. The owner chose the subscription.
+
+## ADR-029 — Forja: its HTTPS API over the tailnet, with a token kept in the Keychain
+
+Date: 2026-12-24. Status: accepted. Evidence: `lib/features/forja/`, `test/forja_client_test.dart`, `test/forja_widget_test.dart`, `test/forja_e2e_test.dart` (opt-in).
+
+Context: the owner wants to manage Forja (their own server that holds web projects and the agents working on them) from AgentDeck: see projects, create one, ask the agent for something, follow it live, stop it, review the changes and go back. Forja already has an HTTP API with event streaming and revocable tokens, and it is reachable only through the owner's Tailscale network. Its address was not known yet when this was built.
+
+Decision:
+1. **Forja's API, not SSH.** The section works without an SSH connection. It is separate from Projects, whose records are repositories on SSH servers.
+2. **Address in Settings.** Settings › Forja stores one origin (`RelayUrlPolicy`: origin only, HTTPS except loopback) in `agentdeck_forja.json`. An address typed without a scheme gets `https://`.
+3. **Token in the Keychain**, through the existing `SecureCredentialStore`, under a reference made from the origin. A new address needs the token again, so a token is never sent to a server it was not entered for. Saving checks the token first: a refused one replaces nothing. Without network it is saved and the page says it was not checked.
+4. **Live by Server-Sent Events**, with the event id as the cursor. The app closes the stream in the background, reads the state again on return, and reconnects after 1, 3 and then every 10 seconds. A refused token stops the retries.
+5. **Requests are not duplicated.** Each request to the agent carries an `Idempotency-Key` that is reused while its text does not change.
+6. **Stop and revert ask for confirmation.** Reverting also undoes later changes, and the dialog says so.
+7. **Navigation.** The five tabs stay. Forja opens from a card in Desarrollo, the first screen, and from Home.
+
+Consequences: no new dependency and no change to native code. The phone needs Tailscale connected. Whoever has the unlocked phone can use the token, which the owner can revoke in Forja's web. The token and address are not part of the device transfer (ADR-027).
+
+Alternatives considered:
+- A sixth tab: too narrow for the labels on an iPhone.
+- Reaching Forja through an SSH tunnel: works without Tailscale, but ties the section to an open SSH connection. Possible later.
+- Polling: simpler, but slower to show progress and heavier on the battery.

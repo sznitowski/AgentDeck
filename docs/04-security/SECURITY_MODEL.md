@@ -131,3 +131,12 @@ The free SSH shell can execute any command permitted by the remote Unix account.
 4. **Stop**: Escape is sent only after a confirmation, while the agent works and shows no question.
 5. **Sessions from other devices**: opening the terminal records a session started by another of the owner's devices, after its name passes AgentDeck's pattern check. Attaching uses the same SSH account and the existing tmux checks.
 6. **Explicit connection**: Desarrollo connects only when the owner taps Conectar, and never approves an unknown host key. That still happens in Servers.
+
+## Forja surface (ADR-029)
+
+1. **Token**: stored only in the device's secure storage (iOS Keychain, this device only, not synchronized), under a reference made from the server's origin. It is never written to JSON, logs or error messages, its field is obscured, and it is cleared from the form after saving. Forgetting Forja, or changing the address, deletes it.
+2. **Transport**: HTTPS with default certificate validation; plain HTTP only for loopback. Redirects are never followed, since they could carry the token elsewhere. Responses are limited to 8 MB.
+3. **Reach**: Forja listens only on its server's loopback and the owner's tailnet. AgentDeck adds no exposure.
+4. **Rights**: Forja enforces the token's scope (read or write). A token cannot create other tokens, and the owner can revoke it in Forja's web, which also ends its live stream.
+5. **Untrusted text**: the agent's log, summaries and diffs are shown as plain text, never as links, HTML or commands.
+6. **Actions**: stopping an agent and reverting a task need a confirmation.

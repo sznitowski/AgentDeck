@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../core/domain/installation_identity.dart';
 import '../../shared/page_frame.dart';
+import '../forja/application/forja_service.dart';
+import '../forja/presentation/forja_settings_page.dart';
 import '../notifications/application/push_registration_service.dart';
 import '../notifications/application/push_relay_pairing_service.dart';
 import '../notifications/domain/push_device_registration.dart';
@@ -28,6 +30,7 @@ class SettingsPage extends StatelessWidget {
     this.pushRegistration,
     this.panelSync,
     this.transfer,
+    this.forja,
   });
 
   final PushNotificationService? pushService;
@@ -39,6 +42,7 @@ class SettingsPage extends StatelessWidget {
   final PushRegistrationService? pushRegistration;
   final PanelSyncService? panelSync;
   final TransferService? transfer;
+  final ForjaService? forja;
 
   bool get _notificationsAvailable =>
       pushService != null &&
@@ -102,6 +106,22 @@ class SettingsPage extends StatelessWidget {
                 : () => Navigator.of(context).push(MaterialPageRoute<void>(
                     builder: (_) =>
                         ReceiveConfigurationPage(service: transfer!))),
+          ),
+        ),
+        Card(
+          child: ListTile(
+            key: const Key('settings-forja'),
+            leading: const Icon(Icons.local_fire_department_outlined),
+            title: const Text('Forja'),
+            subtitle: Text(forja != null
+                ? 'Dirección del servidor y token de acceso'
+                : 'Unavailable: app services are not initialized'),
+            trailing: const Icon(Icons.chevron_right),
+            enabled: forja != null,
+            onTap: forja == null
+                ? null
+                : () => Navigator.of(context).push(MaterialPageRoute<void>(
+                    builder: (_) => ForjaSettingsPage(service: forja!))),
           ),
         ),
         Card(

@@ -4,6 +4,7 @@ import '../features/agents/agents_page.dart';
 import '../features/assistant/assistant_page.dart';
 import '../features/assistant/assistant_sessions.dart';
 import '../features/development/presentation/development_page.dart';
+import '../features/forja/presentation/forja_page.dart';
 import '../features/home/home_page.dart';
 import '../features/projects/projects_page.dart';
 import '../features/servers/servers_page.dart';
@@ -37,6 +38,14 @@ class _NavigationShellState extends State<NavigationShell> {
     ));
   }
 
+  /// The owner's web projects; reached from Desarrollo and Home.
+  VoidCallback? get _openForja {
+    final forja = widget.services?.forja;
+    if (forja == null) return null;
+    return () => Navigator.of(context).push<void>(
+        MaterialPageRoute(builder: (_) => ForjaPage(service: forja)));
+  }
+
   void _openAssistant() {
     Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => AssistantPage(
@@ -57,6 +66,7 @@ class _NavigationShellState extends State<NavigationShell> {
           openServers: () => _select(2),
           openProjects: () => _select(3),
           openAgents: widget.services == null ? null : _openAgents,
+          openForja: _openForja,
         ),
         HomePage(
           notifications: widget.services?.notifications,
@@ -64,6 +74,7 @@ class _NavigationShellState extends State<NavigationShell> {
           openProjects: () => _select(3),
           openDevelopment: () => _select(0),
           openAssistant: _openAssistant,
+          openForja: _openForja,
         ),
         ServersPage(
           active: selectedIndex == 2,
@@ -91,6 +102,7 @@ class _NavigationShellState extends State<NavigationShell> {
           pushRegistration: widget.services?.pushRegistration,
           panelSync: widget.services?.panelSync,
           transfer: widget.services?.transfer,
+          forja: widget.services?.forja,
         ),
       ];
 
